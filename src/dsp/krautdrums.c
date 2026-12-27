@@ -37,6 +37,7 @@
 #define NUM_VOICES        16
 #define NUM_RHYTHMS       16
 #define MAX_RHYTHM_STEPS  32
+#define RHYTHM_CYCLE      96    /* common multiple of the 12-, 16- and 32-step patterns */
 #define DELAY_BUF_SIZE    98304      /* 2.23 sec @ 44.1k — comfortably exceeds 1000ms max delay
                                        * (DELAY_BUF_SIZE/2 = 49152 samples ≈ 1115 ms cap, > 1000ms spec) */
 #define NUM_RHYTHM_OPTS   17    /* Off + 16 rhythm patterns */
@@ -2863,7 +2864,7 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
         }
         if (inst->clock_phase >= 1.0f) {
             inst->clock_phase -= 1.0f;
-            inst->clock_step = (inst->clock_step + 1) % MAX_RHYTHM_STEPS;
+            inst->clock_step = (inst->clock_step + 1) % RHYTHM_CYCLE;
             sequencer_step(inst, inst->clock_step);
         }
 
