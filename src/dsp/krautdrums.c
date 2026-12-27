@@ -2265,7 +2265,12 @@ static void set_param(void *instance, const char *key, const char *val) {
     if (strcmp(key, "drift")        == 0) { inst->drift_amount   = clampf((float)atof(val), 0, 1); return; }
     if (strcmp(key, "limiter")      == 0) { inst->limiter_on     = parse_enum(val, LIMITER_OPTS, 2); return; }
     if (strcmp(key, "delay_type")   == 0) { inst->delay_type     = parse_enum(val, DELAY_TYPE_OPTS, 3); return; }
-    if (strcmp(key, "reverb_type")  == 0) { inst->reverb_type    = parse_enum(val, REVERB_TYPE_OPTS, 3); return; }
+    if (strcmp(key, "reverb_type")  == 0) {
+        int t = parse_enum(val, REVERB_TYPE_OPTS, 3);
+        if (t != inst->reverb_type) reverb_init(&inst->reverb);   /* or the new type replays what it last held */
+        inst->reverb_type = t;
+        return;
+    }
     if (strcmp(key, "master_vol")   == 0) { inst->master_vol     = clampf((float)atof(val), 0, 1); return; }
     if (strcmp(key, "density")      == 0) { inst->density        = clampf((float)atof(val), 0, 1); return; }
     if (strcmp(key, "delay_sync")   == 0) { inst->delay_sync     = parse_enum(val, DELAY_SYNC_OPTS, 2); return; }
