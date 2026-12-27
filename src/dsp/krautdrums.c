@@ -864,6 +864,7 @@ typedef struct {
     /* Wow + flutter LFO state (updated per block, applied per sample) */
     float wow_phase;
     float flutter_phase;
+    float prev_base, prev_mod;   /* read offset at the end of the last block: ramped, not stepped */
     /* Wet head-bump peaking biquads (per voicing — coefs recomputed per block) */
     biquad_t bump_l, bump_r;
 } delay_state_t;
@@ -1473,12 +1474,12 @@ static inline float delay_saturate(float x, float drive, float asym) {
 
 /* Linear-interpolated read from a circular buffer. read_pos may be fractional
  * and may wrap (negative or >= BUF_SIZE). */
-static inline float delay_tap_read(const float *buf, float read_pos) {
-    /* Wrap to [0, DELAY_BUF_SIZE) */
-    while (read_pos < 0.0f)              read_pos += (float)DELAY_BUF_SIZE;
-    while (read_pos >= (float)DELAY_BUF_SIZE) read_pos -= (float)DELAY_BUF_SIZE;
+static inline float delay_tap_read(const float *buf, double read_pos) {
+    /* Wrap to [0, DELAY_BUF_SIZE). Double: a float has steps of 1/64 sample up here. */
+    while (read_pos < 0.0)              read_pos += (double)DELAY_BUF_SIZE;
+    while (read_pos >= (double)DELAY_BUF_SIZE) read_pos -= (double)DELAY_BUF_SIZE;
     int   idx0 = (int)read_pos;
-    float frac = read_pos - (float)idx0;
+    float frac = (float)(read_pos - (double)idx0);
     int   idx1 = idx0 + 1;
     if (idx1 >= DELAY_BUF_SIZE) idx1 = 0;
     return buf[idx0] * (1.0f - frac) + buf[idx1] * frac;
@@ -1489,24 +1490,19 @@ static inline float delay_tap_read(const float *buf, float read_pos) {
 static void delay_process(delay_state_t *d,
                           float in_l, float in_r,
                           float *out_l, float *out_r,
-                          int base_delay_samples, float feedback,
+                          double base_delay, float feedback,
                           const delay_voicing_t *v,
-                          float wow_mod, float flutter_mod) {
-    /* Combined modulation in samples, applied to all taps */
-    float wow_samps     = (v->wow_depth_ms     * 0.001f * SAMPLE_RATE) * wow_mod;
-    float flutter_samps = (v->flutter_depth_ms * 0.001f * SAMPLE_RATE) * flutter_mod;
-    float mod = wow_samps + flutter_samps;
+                          double mod) {
 
     /* Sum the read taps. Compute total tap level for output normalization. */
     float echo_l = 0.0f, echo_r = 0.0f;
     float total_level = 0.0f;
     for (int t = 0; t < v->num_taps; t++) {
-        float tap_delay = (float)base_delay_samples * v->tap_ratios[t] + mod;
-        if (tap_delay < 1.0f) tap_delay = 1.0f;
-        float read_pos_l = (float)d->write_idx - tap_delay;
-        float read_pos_r = (float)d->write_idx - tap_delay;
-        echo_l += delay_tap_read(d->buf_l, read_pos_l) * v->tap_levels[t];
-        echo_r += delay_tap_read(d->buf_r, read_pos_r) * v->tap_levels[t];
+        double tap_delay = base_delay * v->tap_ratios[t] + mod;
+        if (tap_delay < 1.0) tap_delay = 1.0;
+        double read_pos = (double)d->write_idx - tap_delay;
+        echo_l += delay_tap_read(d->buf_l, read_pos) * v->tap_levels[t];
+        echo_r += delay_tap_read(d->buf_r, read_pos) * v->tap_levels[t];
         total_level += v->tap_levels[t];
     }
     /* Normalize the multi-tap sum so the wet level is consistent across modes */
@@ -2750,6 +2746,13 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
         wow_mod = sinf(wow_phi);
     }
     float flutter_mod = sinf(inst->delay.flutter_phase * 2.0f * M_PI);
+    /* Read offset in samples, ramped across the block (a held value steps the tap 344 times a second) */
+    float dly_mod = (voicing->wow_depth_ms * wow_mod + voicing->flutter_depth_ms * flutter_mod) * 0.001f * SAMPLE_RATE;
+    if (inst->delay.prev_base <= 0.0f) { inst->delay.prev_base = (float)delay_samples; inst->delay.prev_mod = dly_mod; }
+    double dly_base_v = inst->delay.prev_base, dly_base_inc = ((double)delay_samples - dly_base_v) / frames;
+    double dly_mod_v  = inst->delay.prev_mod,  dly_mod_inc  = ((double)dly_mod - dly_mod_v) / frames;
+    inst->delay.prev_base = (float)delay_samples;
+    inst->delay.prev_mod  = dly_mod;
 
     /* Per-block: recompute the wet head-bump biquad for the active voicing.
      * EP-3 → 9.5 kHz @ +4 dB, Echorec → 4 kHz @ +1.5 dB, RE-201 → 6 kHz @ +0.5 dB.
@@ -2984,9 +2987,10 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
 
         /* === Delay (insert: linear dry/wet crossfade) === */
         float dly_l = 0.0f, dly_r = 0.0f;
+        dly_base_v += dly_base_inc;
+        dly_mod_v  += dly_mod_inc;
         delay_process(&inst->delay, dry_l, dry_r, &dly_l, &dly_r,
-                      delay_samples, inst->delay_fb_s, voicing,
-                      wow_mod, flutter_mod);
+                      dly_base_v, inst->delay_fb_s, voicing, dly_mod_v);
         float dly_dry = 1.0f - inst->delay_mix_s;
         float post_dly_l = dry_l * dly_dry + dly_l * inst->delay_mix_s;
         float post_dly_r = dry_r * dly_dry + dly_r * inst->delay_mix_s;
