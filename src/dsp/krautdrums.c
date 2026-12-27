@@ -1636,7 +1636,7 @@ static void reverb_process_plate_stereo(reverb_state_t *r, float in,
     float decay = 0.10f + decay_norm * 0.85f;
     /* Damping LPF coefficient — controls dark→bright tone of the tail.
      * tone_norm=0 → heavy damping (dark/dub plate), tone_norm=1 → bright EMT */
-    float damp  = 0.05f + (1.0f - tone_norm) * 0.55f;
+    float damp  = 0.05f + tone_norm * 0.55f;
 
     /* Input diffuser allpass coefficients (Dattorro §3 fig 4) */
     const float dif_g_ab = 0.75f;
@@ -1843,7 +1843,7 @@ static float reverb_process_spring(reverb_state_t *r, float in,
     /* Spring decay range — slightly tighter than plate (motional feedback damping) */
     float fb_gain = 0.62f + decay_norm * 0.28f;
     /* Spring is naturally brighter — push damp range toward less attenuation */
-    float damp    = 0.08f + (1.0f - tone_norm) * 0.35f;
+    float damp    = 0.08f + tone_norm * 0.35f;
 
     return reverb_tail(r, x, fb_gain, damp);
 }
@@ -1872,7 +1872,7 @@ static float reverb_process_chamber(reverb_state_t *r, float in,
 
     /* Chamber tail — longer decay, brighter (hard reflective walls) */
     float fb_gain = 0.70f + decay_norm * 0.25f;
-    float damp    = 0.04f + (1.0f - tone_norm) * 0.30f;
+    float damp    = 0.04f + tone_norm * 0.30f;
     /* Mix the input direct + ER taps as the tail input */
     float tail_in = in * 0.4f + er_sum;
     float tail = reverb_tail(r, tail_in, fb_gain, damp);
