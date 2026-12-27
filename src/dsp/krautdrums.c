@@ -2099,9 +2099,10 @@ static void on_midi(void *instance, const uint8_t *msg, int len, int source) {
     }
     if (status == 0xFA) {
         /* Start */
-        inst->clock_step = 0;
-        inst->clock_phase = 0.0f;
-        inst->midi_clock_pulses = 0;
+        /* The first clock after Start is the downbeat: it must play step 0. */
+        inst->clock_step = -1;
+        inst->clock_phase = inst->sync_to_host ? 0.0f : 1.0f;
+        inst->midi_clock_pulses = 5;
         return;
     }
     if (status == 0xFC) {
