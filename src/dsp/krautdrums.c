@@ -2312,11 +2312,22 @@ static void set_param(void *instance, const char *key, const char *val) {
             &inst->master_vol, &inst->density,
             &delay_sync_i,
             &rs[0], &rs[1], &rs[2], &rs[3], &rs[4], &rs[5], &rs[6], &rs[7]);
+        /* sscanf writes straight into the instance: hold every value in its range, also after a short string */
+        for (int i = 0; i < NUM_GROUPS; i++) inst->level[i] = clampf(inst->level[i], 0, 1);
+        float *u[] = { &inst->delay_mix, &inst->delay_time_norm, &inst->delay_fb, &inst->reverb_mix, &inst->reverb_decay,
+                       &inst->reverb_tone, &inst->bus_comp, &inst->all_decay, &inst->preamp_drive, &inst->tape_amount,
+                       &inst->filter_reso, &inst->phaser_amount, &inst->drift_amount, &inst->master_vol, &inst->density };
+        for (int i = 0; i < (int)(sizeof u / sizeof *u); i++) *u[i] = clampf(*u[i], 0, 1);
+        inst->hpf_freq      = clampf(inst->hpf_freq, 30.0f, 500.0f);
+        inst->eq_body       = clampf(inst->eq_body, -6.0f, 6.0f);
+        inst->eq_air        = clampf(inst->eq_air,  -6.0f, 6.0f);
+        inst->filter_cutoff = clampf(inst->filter_cutoff, 100.0f, 15000.0f);
+        inst->tempo_bpm     = clampf(inst->tempo_bpm, 60.0f, 200.0f);
         if (n >= 32) {
-            inst->sync_to_host = tempo_mode_i;
-            inst->limiter_on   = limiter_i;
-            inst->delay_type   = delay_type_i;
-            inst->reverb_type  = reverb_type_i;
+            inst->sync_to_host = tempo_mode_i ? 1 : 0;
+            inst->limiter_on   = limiter_i ? 1 : 0;
+            inst->delay_type   = (delay_type_i  < 0 || delay_type_i  > 2) ? 0 : delay_type_i;
+            inst->reverb_type  = (reverb_type_i < 0 || reverb_type_i > 2) ? 0 : reverb_type_i;
             update_clock_inc(inst);
             for (int i = 0; i < NUM_VOICES; i++) {
                 inst->voices[i].decay_coef = compute_decay_coef(VOICES[i].decay_ms, inst->all_decay);
