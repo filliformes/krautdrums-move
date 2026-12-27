@@ -405,6 +405,7 @@ typedef struct {
     float    pulse_lp;               /* one-pole LPF state for diode shaping */
     float    fm_pulse_lp;            /* one-pole LPF on the FM pulse (smooths chirp edge) */
     float    retrig_pulse;           /* slow undershoot post-FM pulse — adds retrigger character */
+    float    exc_gain;               /* All Decay Q multiplier at the trigger: keeps the peak level (BPF gain ~ 1/Q) */
 } voice_state_t;
 
 /* ──────────────────────────────────────────────────────────────────────────────
@@ -1100,9 +1101,12 @@ static void voice_retune(kd_inst_t *inst, int i) {
     v->f0_a_trig = def->f0_a * drift_a_mult;
     v->f0_b_trig = (def->f0_b > 0.0f) ? def->f0_b * drift_b_mult : 0.0f;
 
-    biquad_set_bpf(&v->res_a, v->f0_a_trig, def->Q_a, SAMPLE_RATE);
+    /* Same Q as the per-block update, so a hit placed inside a block (sequencer) and a hit
+     * at a block start (pad) ring the same way. */
+    v->exc_gain = 1.0f + inst->all_decay_s * 15.0f;
+    biquad_set_bpf(&v->res_a, v->f0_a_trig, def->Q_a * v->exc_gain, SAMPLE_RATE);
     if (def->f0_b > 0.0f) {
-        biquad_set_bpf(&v->res_b, v->f0_b_trig, def->Q_b, SAMPLE_RATE);
+        biquad_set_bpf(&v->res_b, v->f0_b_trig, def->Q_b * v->exc_gain, SAMPLE_RATE);
     }
 
     v->decay_coef = compute_decay_coef(def->decay_ms, inst->all_decay_s);
@@ -2921,6 +2925,8 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
              * bridged-T's trigger response.                                    */
             float fm = v->fm_pulse_lp * 1.7f * VOICES[vi].fm_amount;
             float in = exciter * (1.0f + fm) - v->retrig_pulse * 0.2f;
+
+            in *= v->exc_gain;
 
             float out;
             if (VOICES[vi].f0_b > 0.0f) {
