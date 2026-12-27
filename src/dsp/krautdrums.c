@@ -38,8 +38,8 @@
 #define NUM_RHYTHMS       16
 #define MAX_RHYTHM_STEPS  32
 #define RHYTHM_CYCLE      96    /* common multiple of the 12-, 16- and 32-step patterns */
-#define DELAY_BUF_SIZE    98304      /* 2.23 sec @ 44.1k — comfortably exceeds 1000ms max delay
-                                       * (DELAY_BUF_SIZE/2 = 49152 samples ≈ 1115 ms cap, > 1000ms spec) */
+#define DELAY_BUF_SIZE    180224     /* 4.09 s @ 44.1k: a whole note (1/1) at 60 BPM is 4 s */
+#define DELAY_MAX_SAMPLES (DELAY_BUF_SIZE - 256)
 #define NUM_RHYTHM_OPTS   17    /* Off + 16 rhythm patterns */
 #define NUM_RHYTHM_SLOTS  8     /* simultaneous rhythm channels on Rhythms page */
 #define REV_COMB_COUNT    4
@@ -1457,7 +1457,7 @@ static int delay_samples_from_norm(float time_norm) {
     float t = 0.010f * powf(100.0f, time_norm);
     int n = (int)(t * SAMPLE_RATE);
     if (n < 16) n = 16;
-    if (n >= DELAY_BUF_SIZE / 2) n = DELAY_BUF_SIZE / 2;
+    if (n > DELAY_MAX_SAMPLES) n = DELAY_MAX_SAMPLES;
     return n;
 }
 
@@ -2688,6 +2688,16 @@ static int get_param(void *instance, const char *key, char *buf, int buf_len) {
  * Audio rendering
  * ────────────────────────────────────────────────────────────────────────────── */
 
+/* First fields of host_api_v1_t, up to get_bpm */
+typedef struct {
+    uint32_t api_version; int sample_rate, frames_per_block; uint8_t *mapped_memory;
+    int audio_out_offset, audio_in_offset; void (*log)(const char *);
+    int (*midi_send_internal)(const uint8_t *, int); int (*midi_send_external)(const uint8_t *, int);
+    int (*get_clock_status)(void); void *mod_emit_value, *mod_clear_source, *mod_host_ctx;
+    float (*get_bpm)(void);
+} kd_host_t;
+static const kd_host_t *g_host;
+
 static void render_block(void *instance, int16_t *out_lr, int frames) {
     kd_inst_t *inst = (kd_inst_t *)instance;
 
@@ -2730,10 +2740,15 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
     int delay_samples;
     if (inst->delay_sync) {
         int div_idx = knob_to_div_idx(inst->delay_time_s);
-        float ms    = 60000.0f / (inst->tempo_bpm * DIV_NOTES_PER_BEAT[div_idx]);
+        float bpm   = inst->tempo_bpm;
+        if (inst->sync_to_host && g_host && g_host->get_bpm) {
+            float hb = g_host->get_bpm();
+            if (hb >= 20.0f && hb <= 999.0f) bpm = hb;
+        }
+        float ms    = 60000.0f / (bpm * DIV_NOTES_PER_BEAT[div_idx]);
         delay_samples = (int)(ms * 0.001f * SAMPLE_RATE);
         if (delay_samples < 16) delay_samples = 16;
-        if (delay_samples >= DELAY_BUF_SIZE / 2) delay_samples = DELAY_BUF_SIZE / 2;
+        if (delay_samples > DELAY_MAX_SAMPLES) delay_samples = DELAY_MAX_SAMPLES;
     } else {
         delay_samples = delay_samples_from_norm(inst->delay_time_s);
     }
@@ -3060,7 +3075,7 @@ typedef struct {
 
 __attribute__((visibility("default")))
 plugin_api_v2_t *move_plugin_init_v2(const void *host) {
-    (void)host;
+    g_host = (const kd_host_t *)host;
     static plugin_api_v2_t api = {
         .api_version      = 2,
         .create_instance  = create_instance,
