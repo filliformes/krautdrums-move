@@ -2562,7 +2562,7 @@ static int get_param(void *instance, const char *key, char *buf, int buf_len) {
                 }
             }
             if (strcmp(pkey, "all_decay") == 0)
-                return snprintf(buf, buf_len, "%.2fx", 1.0f + inst->all_decay * 3.0f);
+                return snprintf(buf, buf_len, "%.2fx", 1.0f + inst->all_decay * 15.0f);
             /* Attitude — natural units */
             if (strcmp(pkey, "hpf_freq") == 0)
                 return snprintf(buf, buf_len, "%.0f Hz", inst->hpf_freq);
