@@ -2796,6 +2796,11 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
     float ladder_g    = 1.0f - expf(-2.0f * M_PI * ladder_freq / SAMPLE_RATE);
     if (ladder_g > 0.99f) ladder_g = 0.99f;
     float ladder_k    = inst->filter_reso_s * 3.95f;
+    /* The feedback is one sample late, so near Nyquist the loop oscillates once
+     * k > ((2-g)/g)^4 (cutoff above ~12.5 kHz). Stay 10 % under that limit. */
+    float ladder_n    = (2.0f - ladder_g) / ladder_g;
+    float ladder_kmax = 0.9f * ladder_n * ladder_n * ladder_n * ladder_n;
+    if (ladder_k > ladder_kmax) ladder_k = ladder_kmax;
 
     /* Phaser amount → both rate AND depth/wet (logarithmic rate taper)        */
     float pa = inst->phaser_amount_s;
