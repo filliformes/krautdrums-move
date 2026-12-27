@@ -1138,9 +1138,11 @@ static void voice_trigger(kd_inst_t *inst, int i, float velocity) {
 
     voice_retune(inst, i);
 
-    /* Reset filter states to prevent transient chaining */
-    biquad_reset(&v->res_a);
-    biquad_reset(&v->res_b);
+    /* Add the new hit to what still rings: env jumps back to 1, so scale the states by the old env.
+     * (Clearing them cut the ringing drum to zero: a click.) */
+    float keep = v->env_active ? v->env : 0.0f;
+    v->res_a.z1 *= keep; v->res_a.z2 *= keep;
+    v->res_b.z1 *= keep; v->res_b.z2 *= keep;
 
     v->velocity    = clampf(velocity, 0.0f, 1.0f);
     v->env         = 1.0f;
