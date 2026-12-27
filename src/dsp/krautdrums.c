@@ -405,6 +405,7 @@ typedef struct {
     float    pulse_value;            /* current decayed pulse value */
     float    pulse_lp;               /* one-pole LPF state for diode shaping */
     float    fm_pulse_lp;            /* one-pole LPF on the FM pulse (smooths chirp edge) */
+    int      chirp_n;                /* samples left of the attack pitch lift */
     float    retrig_pulse;           /* slow undershoot post-FM pulse — adds retrigger character */
     float    exc_gain;               /* All Decay Q multiplier at the trigger: keeps the peak level (BPF gain ~ 1/Q) */
 } voice_state_t;
@@ -1160,6 +1161,7 @@ static void voice_trigger(kd_inst_t *inst, int i, float velocity) {
     v->retrig_pulse       = 0.0f;
     v->pulse_remaining    = TRIG_PULSE_SAMPLES;
     v->fm_pulse_remaining = TRIG_FM_SAMPLES;
+    v->chirp_n            = TRIG_FM_SAMPLES + 72;
 }
 
 /* ──────────────────────────────────────────────────────────────────────────────
@@ -2886,6 +2888,7 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
         if (!v->env_active) continue;
         v->decay_coef = compute_decay_coef(VOICES[vi].decay_ms, inst->all_decay_s);
         float drift = 1.0f - VOICES[vi].drift_amt * (1.0f - v->env);
+        drift *= 1.0f + v->fm_pulse_lp * 1.7f * VOICES[vi].fm_amount;   /* attack pitch lift */
         biquad_set_bpf(&v->res_a, v->f0_a_trig * drift, VOICES[vi].Q_a * Q_mult, SAMPLE_RATE);
         if (v->f0_b_trig > 0.0f) {
             biquad_set_bpf(&v->res_b, v->f0_b_trig * drift, VOICES[vi].Q_b * Q_mult, SAMPLE_RATE);
@@ -2965,7 +2968,14 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
              * negative retrig_pulse below, the chirp profile matches a real
              * bridged-T's trigger response.                                    */
             float fm = v->fm_pulse_lp * 1.7f * VOICES[vi].fm_amount;
-            float in = exciter * (1.0f + fm) - v->retrig_pulse * 0.2f;
+            /* Move the resonator itself (every 16 samples while the pulse lasts, ~8 ms) */
+            if (v->chirp_n > 0 && (v->chirp_n-- & 15) == 0) {
+                float q = 1.0f + inst->all_decay_s * 15.0f;
+                float f = (1.0f + fm) * (1.0f - VOICES[vi].drift_amt * (1.0f - v->env));
+                biquad_set_bpf(&v->res_a, v->f0_a_trig * f, VOICES[vi].Q_a * q, SAMPLE_RATE);
+                if (v->f0_b_trig > 0.0f) biquad_set_bpf(&v->res_b, v->f0_b_trig * f, VOICES[vi].Q_b * q, SAMPLE_RATE);
+            }
+            float in = exciter - v->retrig_pulse * 0.2f;
 
             in *= v->exc_gain;
 
