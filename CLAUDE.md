@@ -56,7 +56,7 @@ v->pulse_lp += (1/5) * (pulse - v->pulse_lp)        # ~0.1 ms LPF
 exciter = voice_diode((pulse - v->pulse_lp) + pulse * 0.044)
 v->fm_pulse_lp += (1/5) * (fm_pulse_raw - v->fm_pulse_lp)
 fm = v->fm_pulse_lp * 1.7 * VOICES[vi].fm_amount
-in = exciter * (1 + fm) - v->retrig_pulse * 0.2
+in = exciter - v->retrig_pulse * 0.2    # fm moves the resonator centre frequency
 ```
 
 `voice_diode(x)` is asymmetric: positive values pass linearly, negative values pass

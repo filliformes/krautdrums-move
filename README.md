@@ -150,7 +150,7 @@ The per-sample exciter is built as:
 pulse_lp += (1/5) · (pulse − pulse_lp)             // 0.1 ms LPF
 exciter = voice_diode((pulse − pulse_lp) + pulse × 0.044)
 fm = fm_pulse_lp × 1.7 × VOICES[v].fm_amount
-in = exciter × (1 + fm) − retrig_pulse × 0.2
+in = exciter − retrig_pulse × 0.2    // fm moves the resonator centre frequency
 ```
 
 `voice_diode(x)` is asymmetric: positive values pass linearly, negative values pass through `0.7·(2x)/(1+|2x|)`. This adds the 2nd-harmonic content that a real bridged-T circuit's trigger transistor produces.
