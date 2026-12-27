@@ -1536,6 +1536,9 @@ static void delay_process(delay_state_t *d,
 
     /* Cap feedback per unit's signature behavior */
     float fb_eff = feedback * v->fb_cap;
+    /* RE-201: the heads and the loop filters cost ~1.3 dB per turn, so 1.05 never sustains.
+     * The last 5 % of the knob (it did nothing before) goes up to 1.25. */
+    if (feedback > 0.95f && v->fb_cap > 1.0f) fb_eff += (feedback - 0.95f) * 4.0f;
 
     /* Cross-feedback for ping-pong stereo movement */
     d->buf_l[d->write_idx] = in_l + fb_r * fb_eff;
@@ -2226,7 +2229,7 @@ static void set_param(void *instance, const char *key, const char *val) {
     /* FX */
     if (strcmp(key, "delay_mix")    == 0) { inst->delay_mix       = clampf((float)atof(val), 0, 1); return; }
     if (strcmp(key, "delay_time")   == 0) { inst->delay_time_norm = clampf((float)atof(val), 0, 1); return; }
-    if (strcmp(key, "delay_fb")     == 0) { inst->delay_fb        = clampf((float)atof(val), 0, 0.95f); return; }
+    if (strcmp(key, "delay_fb")     == 0) { inst->delay_fb        = clampf((float)atof(val), 0, 1.0f); return; }
     if (strcmp(key, "reverb_mix")   == 0) { inst->reverb_mix      = clampf((float)atof(val), 0, 1); return; }
     if (strcmp(key, "reverb_decay") == 0) { inst->reverb_decay    = clampf((float)atof(val), 0, 1); return; }
     if (strcmp(key, "reverb_tone")  == 0) { inst->reverb_tone     = clampf((float)atof(val), 0, 1); return; }
