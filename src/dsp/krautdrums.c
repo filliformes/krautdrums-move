@@ -272,48 +272,12 @@ static inline void biquad_reset(biquad_t *bq) {
     bq->z1 = bq->z2 = 0.0f;
 }
 
-/* ──────────────────────────────────────────────────────────────────────────────
- * Synthi-style diode-ladder low-pass filter
- *
- * 4-stage cascaded one-pole topology with feedback for resonance, plus a
- * tanh nonlinearity in the feedback path to model the asymmetric
- * conduction of the EMS Synthi VCS3's transistor-pair "diode" filter
- * (Krautrock period-correct: Faust's Wümme studio, Tangerine Dream,
- * Cluster all used Synthi/VCS3-class filters extensively).
- *
- * `g` is the per-stage one-pole coefficient (0..1, ≈ tan(π·fc/fs) prewarp
- * collapsed). `k` is the resonance feedback amount, 0 = clean, ~3.9 = on
- * the edge of self-oscillation. The tanh on the feedback path softens
- * the squelch and adds the recognisable VCS3 grit when pushed.
- * ────────────────────────────────────────────────────────────────────────────── */
-typedef struct {
-    float z[4];
-} ladder_t;
-
-static inline void ladder_reset(ladder_t *l) {
-    l->z[0] = l->z[1] = l->z[2] = l->z[3] = 0.0f;
-}
-
-static inline float ladder_process(ladder_t *l, float in, float g, float k) {
-    /* tanh-clipped feedback from the last stage — Synthi diode character */
-    float fb = fast_tanh(l->z[3] * 0.7f) * 1.4f;
-    float u  = in - k * fb;
-    /* Soft clip the input too, so the filter never goes numerically wild
-     * at extreme drive — also part of the VCS3 grit signature.            */
-    u = fast_tanh(u * 0.5f) * 2.0f;
-
-    l->z[0] += g * (u        - l->z[0]) + DENORM_EPS;
-    l->z[1] += g * (l->z[0]  - l->z[1]) + DENORM_EPS;
-    l->z[2] += g * (l->z[1]  - l->z[2]) + DENORM_EPS;
-    l->z[3] += g * (l->z[2]  - l->z[3]) + DENORM_EPS;
-    return l->z[3];
-}
-
 /* Drums: the 1969 circuit itself (kd_drummer1.h). The eight level groups are its eight knobs. */
 #include "kd_drummer1.h"
 #include "kd_rhythm.h"
 #include "kd_v72.h"
 #include "kd_tape.h"
+#include "kd_synthi.h"
 #include "kd_phase90.h"
 #include "kd_emt156.h"
 #include "kd_classic.h"
@@ -596,7 +560,7 @@ typedef struct {                          /* mono up to the phaser: the drums ar
     kd_v72_t v72;                         /* Telefunken V72: two tubes, three coils, one feedback loop */
     kd_a80_t a80;                         /* Studer A80: record EQ, tape, playback, head bump */
     biquad_t hpf, body, air;              /* EQ */
-    ladder_t ladder;                      /* low-pass */
+    kd_synthi_t filter;                   /* EMS Synthi: diode ladder, unequal halves, output transistor */
     kd_phase90_t phaser;                  /* two MXR Phase 90, left and right */
 } attitude_state_t;
 
@@ -744,6 +708,7 @@ static void attitude_init(attitude_state_t *a) {
     memset(a, 0, sizeof(*a));
     kd_v72_init(&a->v72, SAMPLE_RATE);
     kd_a80_init(&a->a80, SAMPLE_RATE);
+    kd_synthi_init(&a->filter, SAMPLE_RATE);
     kd_phase90_init(&a->phaser, SAMPLE_RATE);
     biquad_set_hpf      (&a->hpf,    60.0f, 0.707f, SAMPLE_RATE);
     biquad_set_lowshelf (&a->body,   80.0f, 0.0f,   SAMPLE_RATE);
@@ -751,10 +716,11 @@ static void attitude_init(attitude_state_t *a) {
 }
 
 /* The studio chain, a block at a time: preamp, tape, EQ, filter in mono, then the phaser opens it to left and right */
-static void attitude_process(attitude_state_t *a, float *x, float *l, float *r, int n, float ladder_g, float ladder_k) {
+static void attitude_process(attitude_state_t *a, float *x, float *l, float *r, int n) {
     kd_v72_process(&a->v72, x, n);
     kd_a80_process(&a->a80, x, n);
-    for (int i = 0; i < n; i++) x[i] = ladder_process(&a->ladder, biquad_tick(&a->air, biquad_tick(&a->body, biquad_tick(&a->hpf, x[i]))), ladder_g, ladder_k);
+    for (int i = 0; i < n; i++) x[i] = biquad_tick(&a->air, biquad_tick(&a->body, biquad_tick(&a->hpf, x[i])));
+    kd_synthi_process(&a->filter, x, n);
     kd_phase90_process(&a->phaser, x, l, r, n);
 }
 
@@ -1385,6 +1351,7 @@ static void *create_instance(const char *module_dir, const char *json_defaults) 
     attitude_init(&inst->attitude);
     kd_v72_set(&inst->attitude.v72, inst->preamp_drive, 1);
     kd_a80_set(&inst->attitude.a80, inst->tape_amount, 1);
+    kd_synthi_set(&inst->attitude.filter, inst->filter_cutoff, inst->filter_reso, 1);
     kd_phase90_set(&inst->attitude.phaser, inst->phaser_amount, 0.0f, 0, 0, 1);
     kd_emt156_init(&inst->comp, SAMPLE_RATE);
 
@@ -2143,18 +2110,7 @@ static void render_1969(void *instance, int16_t *out_lr, int frames) {
     kd_a80_set(&inst->attitude.a80, inst->tape_amount_s, 0);     /* record level: 0 to +24 dB on the tape, taken off again on playback */
     kd_v72_set(&inst->attitude.v72, inst->preamp_drive_s, 0);    /* input level: inside the rating at 0, +30 dB at 1, loudness held */
 
-    /* Synthi-style diode-ladder LPF — per-stage coefficient + reso feedback */
-    float ladder_freq = inst->filter_cutoff_s;
-    if (ladder_freq > SAMPLE_RATE * 0.45f) ladder_freq = SAMPLE_RATE * 0.45f;
-    float ladder_g    = 1.0f - expf(-2.0f * M_PI * ladder_freq / SAMPLE_RATE);
-    if (ladder_g > 0.99f) ladder_g = 0.99f;
-    float ladder_k    = inst->filter_reso_s * 3.95f;
-    /* The feedback is one sample late, so near Nyquist the loop oscillates once
-     * k > ((2-g)/g)^4 (cutoff above ~12.5 kHz). Stay 10 % under that limit. */
-    float ladder_n    = (2.0f - ladder_g) / ladder_g;
-    float ladder_kmax = 0.9f * ladder_n * ladder_n * ladder_n * ladder_n;
-    if (ladder_k > ladder_kmax) ladder_k = ladder_kmax;
-
+    kd_synthi_set(&inst->attitude.filter, inst->filter_cutoff_s, inst->filter_reso_s, 0);
     kd_phase90_set(&inst->attitude.phaser, inst->phaser_amount_s, 0.0f, 0, 0, 0);
 
     /* === Sequencer and drums: the block is cut where a step falls === */
@@ -2172,7 +2128,7 @@ static void render_1969(void *instance, int16_t *out_lr, int frames) {
     kd_drums_render(&inst->drums, drums + done, frames - done);
 
     float left[BLOCK_SIZE], right[BLOCK_SIZE];
-    attitude_process(&inst->attitude, drums, left, right, frames, ladder_g, ladder_k);
+    attitude_process(&inst->attitude, drums, left, right, frames);
     kd_emt156_set(&inst->comp, inst->bus_comp_s, 0.0f, 0);
     kd_emt156_process(&inst->comp, left, right, frames);
 
