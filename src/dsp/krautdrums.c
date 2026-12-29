@@ -612,6 +612,7 @@ typedef struct {
     int           engine;                 /* what the menu asks: 0 = 1969, 1 = Old */
     int           engine_on;              /* what is playing */
     int           fade_in;                /* first block after a switch */
+    int           played;                 /* 0 until the first block: a set that loads before it starts on its own engine */
     int           wash;                   /* the resting engine is being emptied: position, -1 = done */
 
     /* === voices === */
@@ -1766,7 +1767,7 @@ static void set_param(void *instance, const char *key, const char *val) {
             "%f %d %f %d %d %d %f %f "    /* 8 general */
             "%d "                          /* delay_sync */
             "%d %d %d %d %d %d %d %d "    /* 8 rhythm slots */
-            "%d",                          /* engine: sets saved before it existed open on 1969 */
+            "%d",                          /* engine: absent in sets saved before it existed */
             &inst->level[0], &inst->level[1], &inst->level[2], &inst->level[3],
             &inst->level[4], &inst->level[5], &inst->level[6], &inst->level[7],
             &inst->delay_mix, &inst->delay_time_norm, &inst->delay_fb,
@@ -1806,8 +1807,9 @@ static void set_param(void *instance, const char *key, const char *val) {
                     if (rs[s] < -1 || rs[s] >= NUM_RHYTHMS) rs[s] = -1;
                     inst->rhythm_slots[s] = rs[s];
                 }
-                inst->engine = n >= 42 && engine_i == 1;
             }
+            inst->engine = n >= 42 ? engine_i == 1 : 1;       /* a set from before the switch keeps the sound it was saved with */
+            if (!inst->played) inst->engine_on = inst->engine;
         }
         return;
     }
@@ -2388,7 +2390,7 @@ static int engine_wash(kd_inst_t *inst, int pos, int bytes) {
 }
 
 static void render_block(void *instance, int16_t *out_lr, int frames) {
-    kd_inst_t *inst = (kd_inst_t *)instance;
+    kd_inst_t *inst = (kd_inst_t *)instance; inst->played = 1;
     for (int at = 0; at < frames; at += BLOCK_SIZE) {
         int16_t *out = out_lr + 2 * at; int n = frames - at < BLOCK_SIZE ? frames - at : BLOCK_SIZE, leaving = inst->engine != inst->engine_on;
         if (inst->wash >= 0) inst->wash = inst->engine_on ? engine_wash(inst, inst->wash, 65536) : kdc_wash(inst->classic, inst->wash, 65536);
