@@ -16,7 +16,7 @@ def op():
 def tone(i):
     from drummer1_voices_sim import full, TAU, V
     n = int(.25 * FS); o, k = np.zeros(n, np.float32), np.zeros(n, np.float32); L.kd_tone(i, 1.0, 1.0, 1.0, P(o), P(k), n); t = np.arange(n) / FS; name = NAMES[i]
-    trim = dict(bass=.85457, conga=.83350, tom1=.99286, tom2=.96711, claves=.87291, snare=.83652)[name]; c, st = full(name, trim); t0 = c.t; T, y = c.run(.25, 1 / 176400, ["o" if V[name]["co"] else "C", "K", "c2"]); T = T - t0; r = y[:, 0] - y[-400:, 0].mean()
+    trim = dict(bass=.85457, conga=.83350, tom1=.99286, tom2=.96711, claves=.85169, snare=float(os.environ.get("SNT", .84112)))[name]; c, st = full(name, trim); t0 = c.t; T, y = c.run(.12, 1 / 705600, ["o" if V[name]["co"] else "C", "K", "c2"], trap=False)        # fine steps: at 1/176400 the trapezoidal rule upsets the monostable; T = T - t0; r = y[:, 0] - y[-400:, 0].mean()
     s = T[y[:, 2] < 1.0][-1] if name != "snare" else 2.2e-4
     print("%s: strike node peak  C %.3f  circuit %.3f V" % (name, k.max(), y[:, 1].max())); a = cyc(t, o); b = [q for q in cyc(T - s, r, 40) if q[0] > -.05][:8]
     print("  C       " + " ".join("%5.1f:%.1f(%.3f/%.3f)" % q for q in a)); print("  circuit " + " ".join("%5.1f:%.1f(%.3f/%.3f)" % q for q in b))
@@ -51,7 +51,10 @@ def kit():
 def cost():
     r = np.zeros(11, np.float32); L.kd_profile.argtypes = [FP]; L.kd_profile(P(r))
     print("x86 us, fastest run: retune by drift %.1f, by All Decay (bass) %.1f, trigger %.2f | block: idle %.1f, tone %.1f, long cymbal %.1f, claves %.1f, cow bell %.1f, snare %.1f, all nine %.1f, nine hit and retuned %.1f" % tuple(r))
+def colour():
+    n = np.zeros(FS * 4, np.float32); L.kd_noise_only(P(n), len(n)); S = np.abs(np.fft.rfft(n)) ** 2; F = np.fft.rfftfreq(len(n), 1 / FS); d = lambda a, b: S[(F >= a) & (F < b)].mean(); r = d(2400, 4800)
+    print("noise %.3f V rms, crest %.1f; density against 2.4 to 4.8 kHz, dB: 300-600 %.1f (wanted -9 to -16), 600-1200 %.1f (-4 to -10), 1200-2400 %.1f (0 to -4), 9600-18000 %.1f (-7 to +5)" % (n.std(), abs(n).max() / n.std(), *[10 * math.log10(d(a, b) / r) for a, b in ((300, 600), (600, 1200), (1200, 2400), (9600, 18000))]))
 def prof():
     from drummer1_voices_sim import tau_of
     import cProfile, pstats; q = cProfile.Profile(); q.enable(); tau_of("conga", .83); tau_of("conga", .95); q.disable(); pstats.Stats(q).sort_stats("tottime").print_stats(6)
-if __name__ == "__main__": a = sys.argv[1:]; {"op": op, "tone": lambda: tone(int(a[1])), "amp": amp, "voices": voices, "bell": bell, "kit": kit, "cost": cost, "gate": lambda: gate(int(a[1]), float(a[2]) if len(a) > 2 else .7), "prof": prof}[a[0]]()
+if __name__ == "__main__": a = sys.argv[1:]; {"op": op, "tone": lambda: tone(int(a[1])), "amp": amp, "voices": voices, "bell": bell, "kit": kit, "colour": colour, "cost": cost, "gate": lambda: gate(int(a[1]), float(a[2]) if len(a) > 2 else .7), "prof": prof}[a[0]]()

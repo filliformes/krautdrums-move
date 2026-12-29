@@ -14,9 +14,12 @@
 #define KD_NVOICE 16
 #define KD_NLEVEL 8
 #define KD_FULL   8.0f
+/* the cow bell's monostable cannot fire as drawn. The one wiring that works (first transistor's emitter to ground, 0.68 uF at the
+ * second: docs/circuits/drummer1-independent.md, section 9) holds node X low for about 20 ms, then lets it recover through 47k and 1 uF */
 #ifndef KD_BELL_X
-#define KD_BELL_X 14.0f          /* volts the cow bell's envelope node drops [unsure] */
-#define KD_BELL_T 0.010          /* seconds it stays there [unsure] */
+#define KD_BELL_X 2.5f           /* volts X falls */
+#define KD_BELL_T 0.020          /* seconds */
+#define KD_BELL_R 0.05f          /* what is left when the monostable lets go */
 #endif
 #define KD_W(st, k) (((float *)(st).w)[k])
 
@@ -30,17 +33,19 @@ typedef struct {
     double co, ro;                              /* output capacitor, load up to ground */
     double tau0; float trim[5];                 /* ring time at the factory trim, trim position for 1, 2, 4, 8, 16 times that */
     float  f0;
+    double load;                                /* what else hangs on the supply, at rest, as a resistor */
+    double cx, rbx;                             /* a fourth section (claves only): B to B2, B2 to ground */
 } kd_tone_def_t;
 
 enum { KT_BASS, KT_CONGA, KT_TOM1, KT_TOM2, KT_CLAVES, KT_SNARE, KT_COUNT };
 static const kd_tone_def_t KD_TONES[KT_COUNT] = {
     /*            rs     cs       kc       kr     cm       t_on      ca       cb       cc       ra1   ra2    rb    rb1    rb2    rc   rheo cby     re     co       ro     tau0 */
-    /* bass   */ {2.2e3, 250e-6, 68e-9,   22e3,  .10e-6,  3.0e-3,  .22e-6,  .22e-6,  .22e-6,  3.3e3, 470.,  5.6e3, 100e3, 6.8e3, 3.3e3, 1, 0,      0,     .22e-6,  45e3,  .075, {.85457f, .86999f, .87767f, .88151f, .88343f}, 55.3f},
-    /* conga  */ {5.6e3, 250e-6, .22e-6,  0,     .10e-6,  3.2e-3,  .15e-6,  .068e-6, .10e-6,  3.3e3, 2.2e3, 5.6e3, 120e3, 15e3,  3.3e3, 0, 100e-6, 0,     .22e-6,  145e3, .075, {.83350f, .84379f, .84891f, .85145f, .85272f}, 97.1f},
-    /* tom 1  */ {5.6e3, 250e-6, .010e-6, 82e3,  .010e-6, 3.0e-3,  .068e-6, .047e-6, .10e-6,  330.,  2.2e3, 5.6e3, 120e3, 15e3,  1e3,   0, 100e-6, 0,     .033e-6, 145e3, .085, {.99286f, .99419f, .99486f, .99519f, .99536f}, 234.6f},
-    /* tom 2  */ {5.6e3, 250e-6, 8.2e-9,  68e3,  .010e-6, 3.0e-3,  .10e-6,  .047e-6, .027e-6, 330.,  2.2e3, 6.8e3, 120e3, 15e3,  1e3,   0, 100e-6, 0,     .22e-6,  145e3, .070, {.96711f, .96927f, .97035f, .97088f, .97115f}, 289.6f},
-    /* claves */ {3.9e3, 500e-6, .010e-6, 4.7e3, .010e-6, 2.9e-3,  .010e-6, 6.8e-9,  .010e-6, 1e3,   2.2e3, 4.7e3, 56e3,  22e3,  3.9e3, 0, 10e-6,  3.9e3, 0,       120e3, .009, {.87291f, .87909f, .88216f, .88369f, .88446f}, 1259.5f},
-    /* snare  */ {680.,  250e-6, .010e-6, 0,     0,       2.8e-3,  .033e-6, .015e-6, .022e-6, 3.3e3, 6.8e3, 6.8e3, 120e3, 15e3,  3.3e3, 0, 100e-6, 0,     .033e-6, 72e3,  .030, {.83652f, .84425f, .84810f, .85002f, .85098f}, 318.8f},
+    /* bass   */ {2.2e3, 250e-6, 68e-9,   22e3,  .10e-6,  3.0e-3,  .22e-6,  .22e-6,  .22e-6,  3.3e3, 470.,  5.6e3, 100e3, 6.8e3, 3.3e3, 1, 0,      0,     .22e-6,  45e3,  .075, {.85457f, .86999f, .87767f, .88151f, .88343f}, 55.3f, 6568., 0, 0},
+    /* conga  */ {5.6e3, 250e-6, .22e-6,  0,     .10e-6,  3.2e-3,  .15e-6,  .068e-6, .10e-6,  3.3e3, 2.2e3, 5.6e3, 120e3, 15e3,  3.3e3, 0, 100e-6, 0,     .22e-6,  145e3, .075, {.83350f, .84379f, .84891f, .85145f, .85272f}, 97.1f, 6568., 0, 0},
+    /* tom 1  */ {5.6e3, 250e-6, .010e-6, 82e3,  .010e-6, 3.0e-3,  .068e-6, .047e-6, .10e-6,  330.,  2.2e3, 5.6e3, 120e3, 15e3,  1e3,   0, 100e-6, 0,     .033e-6, 145e3, .085, {.99286f, .99419f, .99486f, .99519f, .99536f}, 234.6f, 6568., 0, 0},
+    /* tom 2  */ {5.6e3, 250e-6, 8.2e-9,  68e3,  .010e-6, 3.0e-3,  .10e-6,  .047e-6, .027e-6, 330.,  2.2e3, 6.8e3, 120e3, 15e3,  1e3,   0, 100e-6, 0,     .22e-6,  145e3, .070, {.96711f, .96927f, .97035f, .97088f, .97115f}, 289.6f, 6568., 0, 0},
+    /* claves */ {3.9e3, 500e-6, .010e-6, 4.7e3, .010e-6, 2.9e-3,  .010e-6, 6.8e-9,  .010e-6, 1e3,   2.2e3, 4.7e3, 56e3,  22e3,  3.9e3, 0, 10e-6,  3.9e3, 0,       120e3, .009, {.85169f, .85519f, .85694f, .85781f, .85824f}, 2295.0f, 4250., .010e-6, 4.7e3},
+    /* snare  */ {680.,  250e-6, .010e-6, 0,     0,       2.8e-3,  .033e-6, .015e-6, .022e-6, 3.3e3, 6.8e3, 6.8e3, 120e3, 15e3,  3.3e3, 0, 100e-6, 0,     .033e-6, 72e3,  .030, {.84112f, .84884f, .85269f, .85461f, .85557f}, 318.8f, 2189., 0, 0},
 };
 static const double KD_POT = 470.0, KD_TON = 0.25;       /* trim pot; a germanium junction at the strike currents */
 
@@ -71,9 +76,9 @@ static const double KD_RMIX[KD_NVOICE] = {82e3, 470e3, 220e3, 220e3, 8e6, 150e3,
 /* ---- running state ----------------------------------------------------------------------------------------------- */
 typedef struct {
     kd_stage_t st, st2;                         /* tone stage; second transistor of the claves */
-    float vc1, vkc, vth, rth, cm, kc, kr, sgain; int strike; float acc_g;  /* strike network */
+    float vc1, vkc, soft, vth, rth, cm, kc, kr, sgain; int strike; float acc_g;  /* strike network */
     kd_stage_t g_on, g_off; int mono, gate_run; float ggain, hz1;          /* gated noise */
-    kd_stage_t osc, bell; float x, e_ph, sq, osc_out; int bell_mono, bell_run;      /* cow bell */
+    kd_stage_t osc, bell; float x, e_ph, sq, osc_out, bfade; int bell_mono, bell_run;      /* cow bell */
     int run; float size_now, decay_now, vel;
     float peak;                                                            /* loudest sample of the last block, volts at the pot */
 } kd_dvoice_t;
@@ -102,11 +107,12 @@ static float kd_trim_for(const kd_tone_def_t *d, float times) {            /* tr
 }
 
 static int kd_build_tone(kd_stage_t *st, const kd_tone_def_t *d, double fs, double size, float times, int keep, int bias) {
-    enum { RAIL, C, A, K, B, b, e, w, g, o }; kd_net_t n; memset(&n, 0, sizeof n); n.vcc = 24.0; n.nn = 10;
+    enum { RAIL, C, A, K, B, b, e, w, g, o, B2 }; kd_net_t n; memset(&n, 0, sizeof n); n.vcc = 24.0; n.nn = d->cx > 0 ? 11 : 10;
     double x = kd_trim_for(d, times), wd = M_PI * d->f0 / size / fs, s = size * wd / tan(wd);          /* s: also undoes the 5 cent pitch error of the trapezoidal rule */
-    kd_r(&n, KD_SUP, RAIL, d->rs); kd_r(&n, RAIL, KD_GND, 6568.0);                                    /* 8.2k and 33k of the resting monostable */
+    kd_r(&n, KD_SUP, RAIL, d->rs); kd_r(&n, RAIL, KD_GND, d->load);                                   /* 6568 = 8.2k and 33k of the resting monostable; the snare shares with two more, the claves with their second transistor */
     kd_r(&n, A, K, d->ra1); kd_r(&n, K, KD_GND, d->ra2); kd_r(&n, B, KD_GND, d->rb); kd_r(&n, RAIL, b, d->rb1); kd_r(&n, b, KD_GND, d->rb2); kd_r(&n, RAIL, C, d->rc);
-    kd_c(&n, C, A, d->ca * s); kd_c(&n, A, B, d->cb * s); kd_c(&n, B, b, d->cc * s); kd_c(&n, RAIL, KD_GND, d->cs);
+    kd_c(&n, C, A, d->ca * s); kd_c(&n, A, B, d->cb * s); kd_c(&n, d->cx > 0 ? B2 : B, b, d->cc * s); kd_c(&n, RAIL, KD_GND, d->cs);
+    if (d->cx > 0) { kd_c(&n, B, B2, d->cx * s); kd_r(&n, B2, KD_GND, d->rbx); }
     if (d->rheo) { kd_r(&n, e, KD_GND, KD_POT * (1 - x)); kd_r(&n, w, KD_GND, 1e3); kd_r(&n, g, KD_GND, 1e3); }
     else { kd_r(&n, e, w, KD_POT * (1 - x) + .5); kd_r(&n, w, g, KD_POT * x + .5); kd_r(&n, g, KD_GND, d->re > 0 ? d->re : 1.0); kd_c(&n, w, KD_GND, d->cby); }
     if (d->co > 0) { kd_c(&n, C, o, d->co); kd_r(&n, o, KD_GND, d->ro); } else kd_r(&n, C, o, 1.0), kd_r(&n, o, KD_GND, 1e9);
@@ -115,14 +121,14 @@ static int kd_build_tone(kd_stage_t *st, const kd_tone_def_t *d, double fs, doub
 }
 
 static int kd_build_claves2(kd_stage_t *st, double fs) {                   /* the claves' second transistor: biased by 330k and 22k, hit through 120k: it clips */
-    enum { RAIL, i, b, C, o }; kd_net_t n; memset(&n, 0, sizeof n); n.vcc = 13.0; n.nn = 5;
+    enum { RAIL, i, b, C, o }; kd_net_t n; memset(&n, 0, sizeof n); n.vcc = 11.1; n.nn = 5;
     kd_r(&n, KD_SUP, RAIL, 1.0); kd_r(&n, i, KD_GND, 120e3); kd_u(&n, i, 1.0 / 120e3); kd_c(&n, i, b, .033e-6);
     kd_r(&n, RAIL, b, 330e3); kd_r(&n, b, KD_GND, 22e3); kd_r(&n, RAIL, C, 3.9e3); kd_c(&n, C, o, .047e-6); kd_r(&n, o, KD_GND, 145e3);
     n.oa = o; n.ob = KD_GND; n.ma = KD_GND; kd_bc108(&n, C, b, KD_GND, 300.0); return kd_stage_build(st, &n, fs, 0, 1);
 }
 
 static int kd_build_gate(kd_stage_t *st, const kd_gate_def_t *d, double fs, double size, int on, int keep) {
-    enum { nin, B, E, C, p, o }; kd_net_t n; memset(&n, 0, sizeof n); n.vcc = 18.56; n.nn = 6;
+    enum { nin, B, E, C, p, o }; kd_net_t n; memset(&n, 0, sizeof n); n.vcc = 17.0; n.nn = 6;
     kd_r(&n, nin, KD_GND, d->rin); kd_u(&n, nin, 1.0 / d->rin); kd_c(&n, nin, B, d->cin);
     kd_r(&n, KD_SUP, B, d->rbu); kd_r(&n, B, E, d->rbd); if (d->cbe > 0) kd_c(&n, B, E, d->cbe);
     kd_r(&n, KD_SUP, C, 8.2e3); kd_c(&n, C, p, 1e-9);
@@ -132,19 +138,19 @@ static int kd_build_gate(kd_stage_t *st, const kd_gate_def_t *d, double fs, doub
     n.oa = o; n.ob = KD_GND; n.ma = E; kd_bc108(&n, C, B, E, d->bf); return kd_stage_build(st, &n, fs, keep, 1);
 }
 
-static int kd_build_bell_osc(kd_stage_t *st, double fs, double size) {     /* 1149 Hz phase-shift oscillator, never at rest */
-    enum { RAIL, C, A, B, b, e }; kd_net_t n; memset(&n, 0, sizeof n); n.vcc = 24.0; n.nn = 6; double wd = M_PI * 1149.4 / size / fs, s = size * wd / tan(wd);
+static int kd_build_bell_osc(kd_stage_t *st, double fs, double size) {     /* 1178 Hz phase-shift oscillator, never at rest */
+    enum { RAIL, C, A, B, b, e, m }; kd_net_t n; memset(&n, 0, sizeof n); n.vcc = 24.0; n.nn = 7; double wd = M_PI * 1178.3 / size / fs, s = size * wd / tan(wd);
     kd_r(&n, KD_SUP, RAIL, 1e3); kd_c(&n, RAIL, KD_GND, 250e-6); kd_c(&n, C, A, 3.9e-9 * s); kd_c(&n, A, B, 3.9e-9 * s); kd_c(&n, B, b, .10e-6 * s);
-    kd_r(&n, A, KD_GND, 10e3); kd_r(&n, B, KD_GND, 10e3); kd_r(&n, RAIL, b, 27e3); kd_r(&n, b, KD_GND, 4.7e3); kd_r(&n, RAIL, C, 10e3); kd_r(&n, e, KD_GND, 2.2e3); kd_c(&n, e, KD_GND, 1e-6 * s);
+    kd_r(&n, A, KD_GND, 10e3); kd_r(&n, B, KD_GND, 10e3); kd_r(&n, RAIL, b, 27e3); kd_r(&n, b, KD_GND, 4.7e3); kd_r(&n, RAIL, C, 10e3); kd_r(&n, e, KD_GND, 2.2e3); kd_c(&n, e, KD_GND, 1e-6 * s); kd_c(&n, C, m, 10e-6); kd_r(&n, m, KD_GND, 185e3);      /* the mixing network loads it: 1178 Hz, 1149 without */
     n.oa = C; n.ob = KD_GND; n.ma = KD_GND; kd_bc108(&n, C, b, e, 300.0); return kd_stage_build(st, &n, fs, 0, 1);
 }
 
 static int kd_build_bell_gate(kd_stage_t *st, double fs) {                 /* S = base, e = emitter with its 1 uF, M = half supply */
-    enum { RAIL, in, S, e, M, C, o }; kd_net_t n; memset(&n, 0, sizeof n); n.vcc = 24.0; n.nn = 7;
+    enum { RAIL, in, S, e, M, C, o, X }; kd_net_t n; memset(&n, 0, sizeof n); n.vcc = 24.0; n.nn = 8;
     kd_r(&n, KD_SUP, RAIL, 1e3); kd_r(&n, RAIL, M, 4.7e3); kd_r(&n, M, KD_GND, 4.7e3); kd_r(&n, RAIL, S, 33e3); kd_r(&n, S, M, 22e3);
     kd_r(&n, in, KD_GND, 71.7e3); kd_c(&n, in, S, 10e-6); kd_r(&n, S, KD_GND, 200e3);                /* the two 100k networks of the oscillators, joined at S */
-    kd_r(&n, KD_SUP, e, 33e3); kd_r(&n, e, M, 22e3); kd_c(&n, e, M, 1e-6); kd_r(&n, RAIL, C, 47e3); kd_c(&n, C, o, 180e-12); kd_r(&n, o, KD_GND, 13.6e3);
-    kd_u(&n, in, 1.0); kd_u(&n, e, 1.0 / 33e3); n.oa = o; n.ob = KD_GND; n.ma = e; kd_bc108(&n, C, S, e, 300.0); return kd_stage_build(st, &n, fs, 0, 1);
+    kd_r(&n, KD_SUP, X, 47e3); kd_r(&n, X, e, 33e3); kd_r(&n, e, M, 22e3); kd_c(&n, e, M, 1e-6); kd_r(&n, RAIL, C, 47e3); kd_c(&n, C, o, 180e-12); kd_r(&n, o, KD_GND, 13.6e3);
+    kd_u(&n, in, 1.0); kd_u(&n, X, 1.0 / 25.3e3); n.oa = o; n.ob = KD_GND; n.ma = e; kd_bc108(&n, C, S, e, 300.0); return kd_stage_build(st, &n, fs, 0, 1);
 }
 
 static int kd_build_out(kd_stage_t *st, double fs) {                       /* DR5: the follower as a 100 ohm source, then 3.3k over 27 ohms */
@@ -201,7 +207,7 @@ static void kd_drums_trigger(kd_drums_t *d, int i, float vel) {
     if (q->tone >= 0) {
         const kd_tone_def_t *t = &KD_TONES[q->tone]; float rail = (float)v->st.cop[3];          /* the voice's own supply, from its operating point */
         /* the 3 ms wait of the monostable is left out on purpose (latency); what it leaves in the capacitor is kept */
-        v->sgain = s; v->strike = (int)(0.012 * d->fs); v->kc = (float)t->kc; v->kr = (float)t->kr + 60.0f; v->cm = (float)t->cm; v->vc1 = 0.1f;
+        v->sgain = s; v->strike = (int)(0.012 * d->fs); v->kc = (float)t->kc; v->kr = (float)t->kr + 60.0f; v->cm = (float)t->cm; v->vc1 = 0.1f; v->soft = 0.0f;
         if (t->cm > 0) { v->vth = rail; v->rth = 8.2e3f; v->vkc = 0.1f + (float)KD_TON + (rail - 0.35f) * expf((float)(-t->t_on / ((t->kr + 60.0) * t->kc))); }
         else { v->vth = 0.65f + (rail - 0.65f) * (33.0f / 41.2f); v->rth = 6.57e3f; v->vkc = 0.1f + (float)KD_TON; }
     }
@@ -214,17 +220,27 @@ static void kd_drums_trigger(kd_drums_t *d, int i, float vel) {
 }
 
 /* ---- audio ------------------------------------------------------------------------------------------------------- */
-static inline float kd_noise(kd_drums_t *d) {                              /* breakdown noise, clipped by the first amplifier, two 2.4 kHz high-passes */
+#ifndef KD_NZ_G
+#define KD_NZ_G 120.0f           /* drive into the second amplifier */
+#define KD_NZ_T 1.2f             /* peaks that wake the first one */
+#endif
+static inline float kd_hp(float *y, float *x, float k, float in) { *y = k * (*y + in - *x); *x = in; return *y; }
+static inline float kd_noise(kd_drums_t *d) {                              /* breakdown noise through two amplifiers */
     float n = 0.0f; for (int k = 0; k < 3; k++) { d->seed = d->seed * 1664525u + 1013904223u; n += (float)(int32_t)d->seed * 4.6566e-10f; }
-    n = n > 1.2f ? 1.2f : n < -1.2f ? -1.2f : n;
-    d->nh1 = d->nk1 * (d->nh1 + n - d->nx1); d->nx1 = n; d->nh2 = d->nk2 * (d->nh2 + d->nh1 - d->nx2); d->nx2 = d->nh1; return d->nh2 * d->nz;
+    /* the first transistor rests saturated: only the negative peaks wake it, and then its output jumps to the rail. The second clips
+     * again after the first 2.4 kHz high-pass, which puts body back under the hiss */
+    n = -n - KD_NZ_T; n = n < 0.0f ? 0.0f : n > 0.35f ? 0.35f : n; n = kd_hp(&d->nh1, &d->nx1, d->nk1, n) * KD_NZ_G; n = n > 1.2f ? 1.2f : n < -1.0f ? -1.0f : n;
+    return kd_hp(&d->nh2, &d->nx2, d->nk2, n) * d->nz;
 }
 
+#ifndef KD_SOFT
+#define KD_SOFT 5500.0f           /* 1/s: the second transistor lets go of its collector over 0.2 ms, as its trigger pulse fades. Heard in the claves only */
+#endif
 static inline float kd_strike(kd_dvoice_t *v, float h) {                   /* current into the strike node, mean over the sample, from four substeps */
     float i, sum = 0.0f, vk = v->st.vm0 + kd_stage_node(&v->st), hs = h * 0.25f;
     for (int k = 0; k < 4; k++) {
         if (v->cm > 0.0f) {                                                 /* the collector charges its monostable capacitor through 8.2k */
-            float gc = hs / v->cm, den = 1.0f / (1.0f + gc / v->rth), open = (v->vc1 + gc * v->vth / v->rth) * den;
+            float gc = hs / v->cm, den = 1.0f / (1.0f + gc / v->rth), open; v->soft += (1.0f - v->soft) * hs * KD_SOFT; open = (v->vc1 + gc * v->vth * v->soft / v->rth) * den;
             i = (open - v->vkc - (float)KD_TON - vk) / (v->kr + v->st.Rm + hs / v->kc + gc * den); if (i < 0.0f) i = 0.0f;
             v->vc1 = open - gc * den * i;
         } else { i = (v->vth - v->vkc - (float)KD_TON - vk) / (v->rth + v->kr + v->st.Rm + hs / v->kc); if (i < 0.0f) i = 0.0f; }
@@ -249,22 +265,24 @@ static inline float kd_untilt(kd_dvoice_t *v, float x) { float y = 0.625f * x + 
 
 static inline float kd_bell_tick(kd_dvoice_t *v, float h) {
     /* envelope node X: held low, back up through 47k and 1 uF (25 ms). The drawing is not consistent here: docs, doubt 1 */
-    float xt = 0.0f, xk = 0.0009f; if (v->bell_mono > 0) { v->bell_mono--; xt = -KD_BELL_X; xk = 0.3f; }
+    float xt = 0.0f, xk = 0.0009f; if (v->bell_mono > 0) { xt = -KD_BELL_X; xk = 0.3f; if (--v->bell_mono == 0) v->x *= KD_BELL_R; }
     v->x += (xt - v->x) * xk;
-    v->e_ph += 271.6f * h / v->size_now; if (v->e_ph >= 1.0f) v->e_ph -= 1.0f;
-    v->sq += v->e_ph < 0.76f ? (16.0f - v->sq) * 0.197f : (0.0f - v->sq) * 0.9f;                       /* 2.2k and 47 nF round the rise */
-    float u[2]; v->osc_out = kd_stage_tick(&v->osc, NULL); u[0] = v->osc_out * 1.82e-6f + (v->sq - 11.5f) * 3.33e-6f; u[1] = v->x;
-    return kd_stage_tick(&v->bell, u);
+    v->e_ph += 293.4f * h / v->size_now; if (v->e_ph >= 1.0f) v->e_ph -= 1.0f;
+    v->sq += v->e_ph < 0.79f ? (10.8f - v->sq) * 0.197f : (0.0f - v->sq) * 0.9f;                       /* 2.2k and 47 nF round the rise */
+    float u[2]; v->osc_out = kd_stage_tick(&v->osc, NULL); u[0] = v->osc_out * 1.82e-6f + (v->sq - 8.0f) * 3.33e-6f; u[1] = v->x;
+    /* at rest the drawn bias lets the oscillators through, 21 dB under the hit. We let that leak die, from the moment the monostable lets go: a drum module is silent between hits */
+    if (v->bell_mono > 0) v->bfade = 1.0f; else v->bfade *= 0.9997f;
+    return kd_stage_tick(&v->bell, u) * v->bfade;
 }
 
 /* adds n samples of every sounding drum to the summing point, then runs the output transistor. out: 1.0 = KD_FULL volts */
 static void kd_drums_render(kd_drums_t *d, float *out, int n) {
-    float h = (float)(1.0 / d->fs), nz[128], bus[128]; int need = 0;
+    float h = (float)(1.0 / d->fs), nz[128], bus[128], line[128]; int need = 0;
     if (n > 128) n = 128;
     if (d->nk1 == 0.0f) { d->nk1 = expf(-6.2831853f * 2400.0f * h); d->nk2 = expf(-6.2831853f * 2300.0f * h); d->nz = 1.0f; }
     for (int i = 0; i < KD_NVOICE; i++) need |= d->v[i].gate_run;
     if (need) { float g = d->noise_level * 2.05f; for (int k = 0; k < n; k++) nz[k] = kd_noise(d) * g; }
-    memset(bus, 0, sizeof bus);
+    memset(bus, 0, sizeof bus); for (int k = 0; k < n; k++) line[k] = 1.0f;
     for (int i = 0; i < KD_NVOICE; i++) {
         kd_dvoice_t *v = &d->v[i]; const kd_voice_def_t *q = &KD_VOICES[i]; float m = d->mix[i], dm = (d->mix_t[i] - m) / (float)n; d->mix[i] = d->mix_t[i];
         if (!v->run) continue;
@@ -280,10 +298,12 @@ static void kd_drums_render(kd_drums_t *d, float *out, int n) {
                 y *= q->tone == KT_BASS ? 1.0f : q->tone == KT_SNARE ? 0.28f : 0.333f;                /* series resistor into the pot */
             }
             if (v->gate_run) {
-                float z;
-                if (v->mono > 0) { z = kd_stage_tick(&v->g_on, &nz[k]);
+                float z, nn = nz[k];
+                /* one noise line for all: while the snare's gate conducts it takes a quarter of it from the cymbals */
+                if (q->gate == KG_SNARE) { float e = v->mono > 0 ? 6.0f : v->g_off.vm0 + v->g_off.vm, c = (15.0f - e) * 0.2f; line[k] = 1.0f - 0.25f * (c < 0.0f ? 0.0f : c > 1.0f ? 1.0f : c); } else nn *= line[k];
+                if (v->mono > 0) { z = kd_stage_tick(&v->g_on, &nn);
                     if (--v->mono == 0) kd_gate_release(v); }
-                else z = kd_stage_tick(&v->g_off, &nz[k]);
+                else z = kd_stage_tick(&v->g_off, &nn);
                 if (q->gate == KG_SNARE) y += z * v->ggain * 0.117f;                                    /* 47k into the snare's joint, then its pot */
                 else { y = kd_untilt(v, z) * v->ggain; }
             }
@@ -294,7 +314,7 @@ static void kd_drums_render(kd_drums_t *d, float *out, int n) {
             bus[k] += y * m;
         }
         v->peak = pk;
-        if (v->bell_run && v->bell_mono <= 0 && v->bell.vm > -0.05f) { v->bell_run = 0; pk = 0.0f; }          /* the gate is shut again: the oscillators stay where they are */
+        if (v->bell_run && v->bell_mono <= 0 && v->bfade < 3e-4f) { v->bell_run = 0; pk = 0.0f; }          /* the oscillators stay where they are */
         if (pk < 2e-5f && v->strike <= 0 && v->mono <= 0 && v->bell_mono <= 0) {                       /* 100 dB under a hit: asleep */
             int busy = v->gate_run && v->g_off.vbe0 + v->g_off.be > 0.35; if (!busy && !v->bell_run) {
                 v->run = v->gate_run = v->bell_run = 0; memset(v->st.w, 0, sizeof v->st.w); v->st.be = v->st.bc = v->st.d1 = v->st.d2 = 0.0f; }

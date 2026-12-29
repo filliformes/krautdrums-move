@@ -21,15 +21,16 @@ V = {
  "conga":  dict(rs=5.6e3, cs=250e-6, mono=.10e-6, kc=.22e-6,  kr=0.,   ca=.15e-6, cb=.068e-6, cc=.10e-6, ra1=3.3e3, ra2=2.2e3, rb=5.6e3, rb1=120e3, rb2=15e3, rc=3.3e3, trim="bypass", cby=100e-6, co=.22e-6, ro=100e3),
  "tom1":   dict(rs=5.6e3, cs=250e-6, mono=.010e-6, kc=.010e-6, kr=82e3, ca=.068e-6, cb=.047e-6, cc=.10e-6, ra1=330., ra2=2.2e3, rb=5.6e3, rb1=120e3, rb2=15e3, rc=1e3, trim="bypass", cby=100e-6, co=.033e-6, ro=100e3),
  "tom2":   dict(rs=5.6e3, cs=250e-6, mono=.010e-6, kc=8.2e-9, kr=68e3, ca=.10e-6, cb=.047e-6, cc=.027e-6, ra1=330., ra2=2.2e3, rb=6.8e3, rb1=120e3, rb2=15e3, rc=1e3, trim="bypass", cby=100e-6, co=.22e-6, ro=100e3),
- "claves": dict(rs=3.9e3, cs=500e-6, mono=.010e-6, kc=.010e-6, kr=4.7e3, ca=.010e-6, cb=6.8e-9, cc=.010e-6, ra1=1e3, ra2=2.2e3, rb=4.7e3, rb1=56e3, rb2=22e3, rc=3.9e3, trim="bypass", cby=10e-6, re=3.9e3, co=None, ro=0.),
- "snare":  dict(rs=680., cs=250e-6, mono=.22e-6, kc=.010e-6, kr=0., ca=.033e-6, cb=.015e-6, cc=.022e-6, ra1=3.3e3, ra2=6.8e3, rb=6.8e3, rb1=120e3, rb2=15e3, rc=3.3e3, trim="bypass", cby=100e-6, co=.033e-6, ro=27e3),
+ "claves": dict(load=4250., cx=.010e-6, rbx=4.7e3, rs=3.9e3, cs=500e-6, mono=.010e-6, kc=.010e-6, kr=4.7e3, ca=.010e-6, cb=6.8e-9, cc=.010e-6, ra1=1e3, ra2=2.2e3, rb=4.7e3, rb1=56e3, rb2=22e3, rc=3.9e3, trim="bypass", cby=10e-6, re=3.9e3, co=None, ro=0.),
+ "snare":  dict(load=2189., rs=680., cs=250e-6, mono=.22e-6, kc=.010e-6, kr=0., ca=.033e-6, cb=.015e-6, cc=.022e-6, ra1=3.3e3, ra2=6.8e3, rb=6.8e3, rb1=120e3, rb2=15e3, rc=3.3e3, trim="bypass", cby=100e-6, co=.033e-6, ro=27e3),
 }
 POT = 470.0
 
 def tone(c, p, x, pre=""):
     """the one-transistor phase-shift stage; x = trim position 0..1 (0 = most emitter resistance in the signal path)"""
     n = lambda s: pre + s
-    c.c(n("C"), n("A"), p["ca"]); c.c(n("A"), n("B"), p["cb"]); c.c(n("B"), n("b"), p["cc"])
+    c.c(n("C"), n("A"), p["ca"]); c.c(n("A"), n("B"), p["cb"]); c.c(n("B2") if "cx" in p else n("B"), n("b"), p["cc"])
+    if "cx" in p: c.c(n("B"), n("B2"), p["cx"]); c.r(n("B2"), "0", p["rbx"])        # the claves have a fourth section, half of it lost between pages 8 and 9
     c.r(n("A"), n("K"), p["ra1"]); c.r(n("K"), "0", p["ra2"]); c.r(n("B"), "0", p["rb"])
     c.r("rail", n("b"), p["rb1"]); c.r(n("b"), "0", p["rb2"]); c.r("rail", n("C"), p["rc"]); c.q(n("C"), n("b"), n("e"), **BC)
     if p["trim"] == "rheostat": c.r(n("e"), "0", max(POT * (1 - x), 1.0))
@@ -78,7 +79,7 @@ def cmd_poles():
 TAU = dict(bass=75., conga=75., tom1=85., tom2=70., claves=9., snare=30.)       # factory trim: a CHOICE by ear, the drawing only gives the pot
 
 def tau_of(name, x):
-    p = V[name]; c = Circuit(); c.v("vcc", 24.0); c.r("vcc", "rail", p["rs"]); c.c("rail", "0", p["cs"]); c.r("rail", "0", 6568.0)
+    p = V[name]; c = Circuit(); c.v("vcc", 24.0); c.r("vcc", "rail", p["rs"]); c.c("rail", "0", p["cs"]); c.r("rail", "0", p.get("load", 6568.0))        # everything else that hangs on this supply, at rest
     tone(c, p, x); settle(c, ["C"]); w = main_pole(poles(c)); return (1e9 if w is None else (-1000 / w.real if w.real < 0 else 1e9)), (w.imag / 2 / math.pi if w is not None else 0)
 
 def cmd_trims(name):
@@ -105,6 +106,7 @@ def full(name, x, level=15.0, retrig=None):
     if name == "snare": c.c("trig", "t1", .047e-6); c.r("t1", "b2", 6.8e3); src = "c1"
     else: c.c("trig", "t1", .047e-6); c.r("t1", "t2", 33e3); c.d("t2", "b2", **GE); src = "c2"
     c.c(src, "s1", p["kc"]); c.r("s1", "D", max(p["kr"], 1.0)); c.d("0", "D", **GE); c.d("D", "K", **GE)
+    if "load" in p: c.r("rail", "0", 1 / (1 / p["load"] - 1 / 6568.0))
     tone(c, p, x); settle(c, ["C"]); st["on"] = True; st["t0"] = c.t; return c, st
 
 # --- noise voices: monostable C, charge path (r1 + diode across r2), reservoir, input network, output network
@@ -126,7 +128,7 @@ def noise_source(rms, seconds, h, seed=1):
 
 def gate(name, rms=0.7, secs=0.5, h=1 / 352800, level=15.0, seed=1):        # backward Euler: the monostable switches hard, the trapezoidal rule rings there and can flip it back
     g = G[name]; c = Circuit(); st = {"on": False, "t0": 0.0}; f = trigger(level); ns = noise_source(rms, secs + .01, h, seed)
-    c.v("rail", 24 - g["rs"] * 8e-3)               # the section draws about 8 mA at rest [derived], 250 uF holds it
+    c.v("rail", 17.0)                              # three monostables, the snare tone stage and three gates on one 680 ohm [independent reading]
     c.v("trig", lambda t: f(t - st["t0"]) if st["on"] else 0.0)
     c.v("nz", lambda t: ns[int((t - st["t0"]) / h)] if st["on"] else 0.0)
     c.r("rail", "c1", 8.2e3); c.r("rail", "b1", 33e3); c.r("rail", "c2", 8.2e3); c.r("c1", "b2", 33e3); c.r("b2", "0", 15e3); c.c("b2", "0", 1e-9)
