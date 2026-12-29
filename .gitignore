@@ -5,3 +5,5 @@ build/
 *.tar.gz
 .DS_Store
 *.swp
+__pycache__/
+reference/
