@@ -25,7 +25,7 @@
             { "level": "FX", "label": "FX" },
             { "level": "Attitude", "label": "Attitude" },
             { "level": "General", "label": "General" },
-            { "level": "Rhythms", "label": "Rhythms" }
+            { "level": "Rhythms", "label": "Rhythms" }, { "level": "Echo", "label": "Echo" }, { "level": "Studio", "label": "Studio" }
           ]
         },
         "Kraut": {
@@ -86,6 +86,32 @@
             { "key": "engine",       "label": "Engine",     "type": "enum",  "options": ["1969","Old"],  "default": "1969" }
           ]
         },
+        "Echo": {
+          "label": "Echo",
+          "knobs": ["echo_motor", "space_heads", "space_bass", "space_treble", "drum_heads", "drum_tone", "plex_body", "plex_preamp"],
+          "params": [
+            { "key": "echo_motor", "label": "Motor", "type": "enum", "options": ["Real", "Quick"], "default": "Real" },
+            { "key": "space_heads", "label": "RE Heads", "type": "enum", "options": ["1+2+3", "3", "2", "1", "2+3", "1+2", "1+3"], "default": "1+2+3" },
+            { "key": "space_bass", "label": "RE Bass", "type": "float", "min": 0, "max": 1, "default": 0.5, "step": 0.01 },
+            { "key": "space_treble", "label": "RE Treble", "type": "float", "min": 0, "max": 1, "default": 0.5, "step": 0.01 },
+            { "key": "drum_heads", "label": "Drum Heads", "type": "enum", "options": ["1", "2", "3", "4", "1+2", "2+3", "3+4", "1+3", "2+4", "1+2+3", "2+3+4", "All"], "default": "4" },
+            { "key": "drum_tone", "label": "Drum Tone", "type": "enum", "options": ["Low", "Mid", "High"], "default": "Mid" },
+            { "key": "plex_body", "label": "EP Body", "type": "float", "min": 0, "max": 1, "default": 1.0, "step": 0.01 },
+            { "key": "plex_preamp", "label": "EP Preamp", "type": "enum", "options": ["Off", "On"], "default": "Off" }
+          ]
+        },
+        "Studio": {
+          "label": "Studio",
+          "knobs": ["comp_release", "comp_mode", "phaser_speed", "phaser_type", "phaser_pair", "tape_speed"],
+          "params": [
+            { "key": "comp_release", "label": "Comp Rel", "type": "enum", "options": ["Auto", "Fast", "Medium", "Slow"], "default": "Auto" },
+            { "key": "comp_mode", "label": "Comp Mode", "type": "enum", "options": ["Both", "Limiter", "Comp"], "default": "Both" },
+            { "key": "phaser_speed", "label": "Ph Speed", "type": "float", "min": 0, "max": 1, "default": 0.0, "step": 0.01 },
+            { "key": "phaser_type", "label": "Ph Type", "type": "enum", "options": ["Script", "Block"], "default": "Script" },
+            { "key": "phaser_pair", "label": "Ph Pair", "type": "enum", "options": ["Locked", "Free"], "default": "Locked" },
+            { "key": "tape_speed", "label": "Tape Spd", "type": "enum", "options": ["38 cm/s", "76 cm/s"], "default": "38 cm/s" }
+          ]
+        },
         "Rhythms": {
           "label": "Rhythms",
           "knobs": ["rhythm_1","rhythm_2","rhythm_3","rhythm_4","rhythm_5","rhythm_6","rhythm_7","rhythm_8"],
@@ -135,6 +161,20 @@
       {"key": "reverb_type",  "name": "Reverb Mode","type": "enum",  "options": ["Plate","Spring","Chamber"]},
       {"key": "master_vol",   "name": "M.Volume",   "type": "float", "min": 0, "max": 1, "step": 0.01},
       {"key": "density",      "name": "Density",    "type": "float", "min": 0, "max": 1, "step": 0.01},
+      { "key": "echo_motor", "name": "Motor", "type": "enum", "options": ["Real", "Quick"], "default": "Real" },
+      { "key": "space_heads", "name": "RE Heads", "type": "enum", "options": ["1+2+3", "3", "2", "1", "2+3", "1+2", "1+3"], "default": "1+2+3" },
+      { "key": "space_bass", "name": "RE Bass", "type": "float", "min": 0, "max": 1, "default": 0.5, "step": 0.01 },
+      { "key": "space_treble", "name": "RE Treble", "type": "float", "min": 0, "max": 1, "default": 0.5, "step": 0.01 },
+      { "key": "drum_heads", "name": "Drum Heads", "type": "enum", "options": ["1", "2", "3", "4", "1+2", "2+3", "3+4", "1+3", "2+4", "1+2+3", "2+3+4", "All"], "default": "4" },
+      { "key": "drum_tone", "name": "Drum Tone", "type": "enum", "options": ["Low", "Mid", "High"], "default": "Mid" },
+      { "key": "plex_body", "name": "EP Body", "type": "float", "min": 0, "max": 1, "default": 1.0, "step": 0.01 },
+      { "key": "plex_preamp", "name": "EP Preamp", "type": "enum", "options": ["Off", "On"], "default": "Off" },
+      { "key": "comp_release", "name": "Comp Rel", "type": "enum", "options": ["Auto", "Fast", "Medium", "Slow"], "default": "Auto" },
+      { "key": "comp_mode", "name": "Comp Mode", "type": "enum", "options": ["Both", "Limiter", "Comp"], "default": "Both" },
+      { "key": "phaser_speed", "name": "Ph Speed", "type": "float", "min": 0, "max": 1, "default": 0.0, "step": 0.01 },
+      { "key": "phaser_type", "name": "Ph Type", "type": "enum", "options": ["Script", "Block"], "default": "Script" },
+      { "key": "phaser_pair", "name": "Ph Pair", "type": "enum", "options": ["Locked", "Free"], "default": "Locked" },
+      { "key": "tape_speed", "name": "Tape Spd", "type": "enum", "options": ["38 cm/s", "76 cm/s"], "default": "38 cm/s" },
       {"key": "engine",       "name": "Engine",     "type": "enum",  "options": ["1969","Old"]},
       {"key": "delay_sync",   "name": "Delay Sync", "type": "enum",  "options": ["Free","Synced"]},
       {"key": "rhythm_1", "name": "Rhythm 1", "type": "enum", "options": ["Off","Waltz","Tango","Polka","Paso Doble","Swing","Slow","Beguine","Cha-Cha","Rumba","Samba","Mambo","Bossa-Nova","Rock","Slow Rock","Shake","R & Blues"]},

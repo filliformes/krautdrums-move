@@ -144,10 +144,13 @@ typedef struct {
 /* once per block. knob 0..1 = 0..24 dB more level on tape, taken off again at the output. snap: no ramp */
 static inline void kd_a80_set(kd_a80_t *a, float knob, int snap) {
     float k = knob < 0.0f ? 0.0f : (knob > 1.0f ? 1.0f : knob);
-    a->tgi = 0.125418f * powf(10.0f, 1.2f * k);           /* 0.125418 = 1 / (X0 * gain of E at 1 kHz) */
+    a->tgi = 0.127487f / a->core.cfg->e1k * powf(10.0f, 1.2f * k);        /* 1 / (X0 * gain of E at 1 kHz) */
     a->tgo = 1.0f / a->tgi;
     if (snap) { a->gi = a->tgi; a->go = a->tgo; }
 }
+
+/* 0 = 38 cm/s, 1 = 76 cm/s: another equalisation and another head bump. The tape itself does not change */
+static inline void kd_a80_speed(kd_a80_t *a, int fast) { a->core.cfg = fast ? &KD_TAPE_A80_76 : &KD_TAPE_A80_38; }
 
 /* fs is not used: the stage works at 44100 Hz only */
 static inline void kd_a80_init(kd_a80_t *a, float fs) {

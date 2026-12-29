@@ -325,6 +325,28 @@ static int note_to_rhythm_idx(int note) {
 
 /* The rhythms are the wiring of the machine itself: kd_rhythm.h. */
 
+/* Controls of the machines themselves, on two extra pages (Echo, Studio). Neutral by default. n = 0: a value from 0 to 1 */
+enum { MO_MOTOR, MO_RE_HEADS, MO_RE_BASS, MO_RE_TREBLE, MO_DRUM_HEADS, MO_DRUM_TONE, MO_PLEX_BODY, MO_PLEX_PREAMP, MO_COMP_REL, MO_COMP_MODE, MO_PH_SPEED, MO_PH_TYPE, MO_PH_PAIR, MO_TAPE_SPEED, NUM_MACHINE_OPTS };
+static const struct { const char *key, *label, *opt[12]; int n; float def; } MACHINE_OPTS[NUM_MACHINE_OPTS] = {
+    {"echo_motor", "Motor", {"Real", "Quick"}, 2, 0.00f},
+    {"space_heads", "RE Heads", {"1+2+3", "3", "2", "1", "2+3", "1+2", "1+3"}, 7, 0.00f},
+    {"space_bass", "RE Bass", {"0"}, 0, 0.50f},
+    {"space_treble", "RE Treble", {"0"}, 0, 0.50f},
+    {"drum_heads", "Drum Heads", {"1", "2", "3", "4", "1+2", "2+3", "3+4", "1+3", "2+4", "1+2+3", "2+3+4", "All"}, 12, 3.00f},
+    {"drum_tone", "Drum Tone", {"Low", "Mid", "High"}, 3, 1.00f},
+    {"plex_body", "EP Body", {"0"}, 0, 1.00f},
+    {"plex_preamp", "EP Preamp", {"Off", "On"}, 2, 0.00f},
+    {"comp_release", "Comp Rel", {"Auto", "Fast", "Medium", "Slow"}, 4, 0.00f},
+    {"comp_mode", "Comp Mode", {"Both", "Limiter", "Comp"}, 3, 0.00f},
+    {"phaser_speed", "Ph Speed", {"0"}, 0, 0.00f},
+    {"phaser_type", "Ph Type", {"Script", "Block"}, 2, 0.00f},
+    {"phaser_pair", "Ph Pair", {"Locked", "Free"}, 2, 0.00f},
+    {"tape_speed", "Tape Spd", {"38 cm/s", "76 cm/s"}, 2, 0.00f},
+};
+static int machine_opt(const char *key) { for (int i = 0; i < NUM_MACHINE_OPTS; i++) if (strcmp(key, MACHINE_OPTS[i].key) == 0) return i; return -1; }
+static float machine_opt_hold(int i, float v) { int n = MACHINE_OPTS[i].n; return n ? (float)(int)clampf(v + 0.5f, 0.0f, (float)n - 0.5f) : clampf(v, 0.0f, 1.0f); }
+static float phaser_speed_hz(float v) { return v < 0.005f ? 0.0f : 0.05f * powf(92.0f, v); }        /* 0 = the Phaser knob sets it; else 0.05 to 4.6 Hz, the pedal's range */
+
 /* The three echo machines share one tape memory; only one runs. Each is a mono machine with its own header and page in docs/circuits. */
 typedef struct {
     union { kd_ep3_t ep3; kd_echorec_t echorec; kd_re201_t re201; } m;
@@ -332,7 +354,6 @@ typedef struct {
     int   type;                           /* the machine that is threaded, -1 = none (asleep: Delay Mix at 0) */
     int   land;                           /* 1: the next time lands at once (new machine, loaded set) */
     float gain;                           /* fades the wet signal out before a change of machine */
-    int   heads[3], glide; float body;    /* options: head switches, the machine's own inertia, Echo Body of the EP-3 */
 } echo_t;
 
 /* ──────────────────────────────────────────────────────────────────────────────
@@ -507,6 +528,8 @@ typedef struct {
     /* === Delay sync mode (menu-only) === */
     int           delay_sync;            /* 0 = Free (ms), 1 = Synced (tempo divisions) */
 
+    float         mopt[NUM_MACHINE_OPTS];         /* controls of the machines (Echo and Studio pages) */
+
     /* === current page (for knob overlay routing) === */
     int           current_page;          /* 0=KrautDrums, 1=FX, 2=Attitude, 3=General */
 
@@ -601,7 +624,7 @@ static void echo_init(echo_t *e) { e->type = -1; e->land = 1; e->gain = 0.0f; }
 static float echo_seconds(float knob) { return 0.010f * powf(100.0f, knob); }     /* Delay Time, 10 ms to 1 s */
 
 /* in: stereo, out: left and right after Delay Mix. synced: the time comes from the tempo and lands at once */
-static void echo_process(echo_t *e, int type, float seconds, int synced, float feedback, float mix, float *l, float *r, int n) {
+static void echo_process(echo_t *e, const float *o, int type, float seconds, int synced, float feedback, float mix, float *l, float *r, int n) {
     float in[BLOCK_SIZE], wet[BLOCK_SIZE], dry[BLOCK_SIZE];
     if (mix < 0.0005f && e->gain <= 0.0f) { e->type = -1; return; }                /* asleep: nothing from before can be heard after init */
     if (e->type != type && e->gain <= 0.0f) {
@@ -609,11 +632,13 @@ static void echo_process(echo_t *e, int type, float seconds, int synced, float f
         e->type = type; e->land = 1;
     }
     float g0 = e->gain, g1 = e->type == type && mix >= 0.0005f ? 1.0f : 0.0f; e->gain = g1;
-    int snap = synced || e->land; e->land = 0;
+    int snap = synced || e->land, glide = o[MO_MOTOR] < 0.5f, preamp = e->type == 0 && o[MO_PLEX_PREAMP] > 0.5f; e->land = 0;
+    if (!glide) snap = 1;                                     /* Quick: a new time lands within 30 ms */
     for (int i = 0; i < n; i++) in[i] = 0.5f * (l[i] + r[i]);
-    if (e->type == 0)      { kd_ep3_set(&e->m.ep3, seconds, feedback, e->body, 0, 1, 1.0f, e->glide, snap); kd_ep3_process(&e->m.ep3, in, wet, dry, n); }
-    else if (e->type == 1) { kd_echorec_set(&e->m.echorec, seconds, feedback, e->heads[1], 1, 1.0f, e->glide, snap); kd_echorec_process(&e->m.echorec, in, wet, dry, n); }
-    else                   { kd_re201_set(&e->m.re201, seconds, feedback, e->heads[2], 0.5f, 0.5f, 0, 1.0f, 1.0f, e->glide, snap); kd_re201_process(&e->m.re201, in, wet, dry, n); }
+    if (e->type == 0)      { kd_ep3_set(&e->m.ep3, seconds, feedback, o[MO_PLEX_BODY], preamp, 1, 1.0f, glide, snap); kd_ep3_process(&e->m.ep3, in, wet, dry, n); }
+    else if (e->type == 1) { kd_echorec_set(&e->m.echorec, seconds, feedback, (int)o[MO_DRUM_HEADS], (int)o[MO_DRUM_TONE], 1.0f, glide, snap); kd_echorec_process(&e->m.echorec, in, wet, dry, n); }
+    else                   { kd_re201_set(&e->m.re201, seconds, feedback, (int)o[MO_RE_HEADS], o[MO_RE_BASS], o[MO_RE_TREBLE], 0, 1.0f, 1.0f, glide, snap); kd_re201_process(&e->m.re201, in, wet, dry, n); }
+    if (preamp) for (int i = 0; i < n; i++) l[i] = r[i] = dry[i];           /* the Echoplex as a preamp: the dry sound goes through it too */
     for (int i = 0; i < n; i++) { float w = wet[i] * mix * (g0 + (g1 - g0) * (float)i / (float)n); l[i] = l[i] * (1.0f - mix) + w; r[i] = r[i] * (1.0f - mix) + w; }
 }
 
@@ -978,7 +1003,7 @@ static void reverb_process(reverb_state_t *r, int reverb_type, float in,
 
 typedef struct { const char *key; const char *label; } knob_def_t;
 
-static const knob_def_t KNOB_MAP_PAGE[5][8] = {
+static const knob_def_t KNOB_MAP_PAGE[7][8] = {
     /* Page 0 — KrautDrums (voice levels) */
     {
         {"lvl_bass",    "Bass"},
@@ -1038,6 +1063,24 @@ static const knob_def_t KNOB_MAP_PAGE[5][8] = {
         {"rhythm_6", "Rhythm 6"},
         {"rhythm_7", "Rhythm 7"},
         {"rhythm_8", "Rhythm 8"},
+    },
+    {   /* Page 5: Echo */
+        {"echo_motor", "Motor"},
+        {"space_heads", "RE Heads"},
+        {"space_bass", "RE Bass"},
+        {"space_treble", "RE Treble"},
+        {"drum_heads", "Drum Heads"},
+        {"drum_tone", "Drum Tone"},
+        {"plex_body", "EP Body"},
+        {"plex_preamp", "EP Preamp"},
+    },
+    {   /* Page 6: Studio */
+        {"comp_release", "Comp Rel"},
+        {"comp_mode", "Comp Mode"},
+        {"phaser_speed", "Ph Speed"},
+        {"phaser_type", "Ph Type"},
+        {"phaser_pair", "Ph Pair"},
+        {"tape_speed", "Tape Spd"},
     },
 };
 
@@ -1129,13 +1172,14 @@ static void *create_instance(const char *module_dir, const char *json_defaults) 
     inst->delay_sync      = 0;         /* Free (ms) by default */
     for (int i = 0; i < NUM_RHYTHM_SLOTS; i++) inst->rhythm_slots[i] = -1;  /* all slots Off */
 
+    for (int i = 0; i < NUM_MACHINE_OPTS; i++) inst->mopt[i] = MACHINE_OPTS[i].def;
     settle_knobs(inst);
 
     kd_drums_init(&inst->drums, SAMPLE_RATE);
     kd_drums_levels(&inst->drums, inst->level, 1);
 
     /* Init FX + Attitude + Compressor */
-    echo_init(&inst->echo); inst->echo.heads[1] = 3; inst->echo.heads[2] = 0; inst->echo.glide = 1; inst->echo.body = 1.0f;
+    echo_init(&inst->echo); 
     reverb_init(&inst->reverb);
     attitude_init(&inst->attitude);
     kd_v72_set(&inst->attitude.v72, inst->preamp_drive, 1);
@@ -1294,6 +1338,11 @@ static void set_param(void *instance, const char *key, const char *val) {
     if (!key || !val) return;
 
     if (strcmp(key, "engine") == 0) { inst->engine = parse_enum(val, ENGINE_OPTS, 2); return; }
+    int mo = machine_opt(key);
+    if (mo >= 0) {
+        float v = (float)atof(val); for (int i = 0; i < MACHINE_OPTS[mo].n; i++) if (strcmp(val, MACHINE_OPTS[mo].opt[i]) == 0) v = (float)i;
+        inst->mopt[mo] = machine_opt_hold(mo, v); return;
+    }
     kdc_set(inst->classic, key, val);                         /* both engines share every other control */
 
     /* Page navigation: Schwung sends set_param("_level", "<PageName>") */
@@ -1303,6 +1352,8 @@ static void set_param(void *instance, const char *key, const char *val) {
         else if (strcmp(val, "Attitude") == 0)   inst->current_page = 2;
         else if (strcmp(val, "General") == 0)    inst->current_page = 3;
         else if (strcmp(val, "Rhythms") == 0)    inst->current_page = 4;
+        else if (strcmp(val, "Echo") == 0)       inst->current_page = 5;
+        else if (strcmp(val, "Studio") == 0)     inst->current_page = 6;
         return;
     }
 
@@ -1427,6 +1478,9 @@ static void set_param(void *instance, const char *key, const char *val) {
             }
             inst->engine = n >= 42 ? engine_i == 1 : 1;       /* a set from before the switch keeps the sound it was saved with */
             inst->echo.land = 1;
+            /* the machines' controls follow the 42 fields; what an older set lacks takes its default */
+            const char *at = val; char *end; int f = 0; for (; f < 42; f++) { strtof(at, &end); if (end == at) break; at = end; }
+            for (int i = 0; i < NUM_MACHINE_OPTS; i++) { float v = f == 42 ? strtof(at, &end) : 0.0f; int has = f == 42 && end != at; inst->mopt[i] = machine_opt_hold(i, has ? v : MACHINE_OPTS[i].def); if (has) at = end; }
             if (!inst->played) { inst->engine_on = inst->engine; settle_knobs(inst); }
         }
         return;
@@ -1473,6 +1527,20 @@ static const char CHAIN_PARAMS_JSON[] =
   "{\"key\":\"reverb_type\",\"name\":\"Reverb Mode\",\"type\":\"enum\",\"options\":[\"Plate\",\"Spring\",\"Chamber\"]},"
   "{\"key\":\"master_vol\",\"name\":\"M.Volume\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
   "{\"key\":\"density\",\"name\":\"Density\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
+  "{\"key\":\"echo_motor\",\"name\":\"Motor\",\"type\":\"enum\",\"options\":[\"Real\",\"Quick\"]},"
+  "{\"key\":\"space_heads\",\"name\":\"RE Heads\",\"type\":\"enum\",\"options\":[\"1+2+3\",\"3\",\"2\",\"1\",\"2+3\",\"1+2\",\"1+3\"]},"
+  "{\"key\":\"space_bass\",\"name\":\"RE Bass\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
+  "{\"key\":\"space_treble\",\"name\":\"RE Treble\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
+  "{\"key\":\"drum_heads\",\"name\":\"Drum Heads\",\"type\":\"enum\",\"options\":[\"1\",\"2\",\"3\",\"4\",\"1+2\",\"2+3\",\"3+4\",\"1+3\",\"2+4\",\"1+2+3\",\"2+3+4\",\"All\"]},"
+  "{\"key\":\"drum_tone\",\"name\":\"Drum Tone\",\"type\":\"enum\",\"options\":[\"Low\",\"Mid\",\"High\"]},"
+  "{\"key\":\"plex_body\",\"name\":\"EP Body\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
+  "{\"key\":\"plex_preamp\",\"name\":\"EP Preamp\",\"type\":\"enum\",\"options\":[\"Off\",\"On\"]},"
+  "{\"key\":\"comp_release\",\"name\":\"Comp Rel\",\"type\":\"enum\",\"options\":[\"Auto\",\"Fast\",\"Medium\",\"Slow\"]},"
+  "{\"key\":\"comp_mode\",\"name\":\"Comp Mode\",\"type\":\"enum\",\"options\":[\"Both\",\"Limiter\",\"Comp\"]},"
+  "{\"key\":\"phaser_speed\",\"name\":\"Ph Speed\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
+  "{\"key\":\"phaser_type\",\"name\":\"Ph Type\",\"type\":\"enum\",\"options\":[\"Script\",\"Block\"]},"
+  "{\"key\":\"phaser_pair\",\"name\":\"Ph Pair\",\"type\":\"enum\",\"options\":[\"Locked\",\"Free\"]},"
+  "{\"key\":\"tape_speed\",\"name\":\"Tape Spd\",\"type\":\"enum\",\"options\":[\"38 cm/s\",\"76 cm/s\"]},"
   "{\"key\":\"engine\",\"name\":\"Engine\",\"type\":\"enum\",\"options\":[\"1969\",\"Old\"]},"
   "{\"key\":\"delay_sync\",\"name\":\"Delay Sync\",\"type\":\"enum\",\"options\":[\"Free\",\"Synced\"]},"
   "{\"key\":\"rhythm_1\",\"name\":\"Rhythm 1\",\"type\":\"enum\",\"options\":[\"Off\",\"Waltz\",\"Tango\",\"Polka\",\"Paso Doble\",\"Swing\",\"Slow\",\"Beguine\",\"Cha-Cha\",\"Rumba\",\"Samba\",\"Mambo\",\"Bossa-Nova\",\"Rock\",\"Slow Rock\",\"Shake\",\"R & Blues\"]},"
@@ -1499,7 +1567,9 @@ static const char UI_HIERARCHY_JSON[] =
         "{\"level\":\"FX\",\"label\":\"FX\"},"
         "{\"level\":\"Attitude\",\"label\":\"Attitude\"},"
         "{\"level\":\"General\",\"label\":\"General\"},"
-        "{\"level\":\"Rhythms\",\"label\":\"Rhythms\"}"
+        "{\"level\":\"Rhythms\",\"label\":\"Rhythms\"},"
+        "{\"level\":\"Echo\",\"label\":\"Echo\"},"
+        "{\"level\":\"Studio\",\"label\":\"Studio\"}"
       "]"
     "},"
     "\"Kraut\":{"
@@ -1561,6 +1631,7 @@ static const char UI_HIERARCHY_JSON[] =
       "]"
     "},"
     /* === Rhythms page — 8 enum knobs, each picks an active rhythm pattern */
+    "\"Echo\":{\"label\":\"Echo\",\"knobs\":[\"echo_motor\",\"space_heads\",\"space_bass\",\"space_treble\",\"drum_heads\",\"drum_tone\",\"plex_body\",\"plex_preamp\"],\"params\":[{\"key\":\"echo_motor\",\"label\":\"Motor\",\"type\":\"enum\",\"options\":[\"Real\",\"Quick\"]},{\"key\":\"space_heads\",\"label\":\"RE Heads\",\"type\":\"enum\",\"options\":[\"1+2+3\",\"3\",\"2\",\"1\",\"2+3\",\"1+2\",\"1+3\"]},{\"key\":\"space_bass\",\"label\":\"RE Bass\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},{\"key\":\"space_treble\",\"label\":\"RE Treble\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},{\"key\":\"drum_heads\",\"label\":\"Drum Heads\",\"type\":\"enum\",\"options\":[\"1\",\"2\",\"3\",\"4\",\"1+2\",\"2+3\",\"3+4\",\"1+3\",\"2+4\",\"1+2+3\",\"2+3+4\",\"All\"]},{\"key\":\"drum_tone\",\"label\":\"Drum Tone\",\"type\":\"enum\",\"options\":[\"Low\",\"Mid\",\"High\"]},{\"key\":\"plex_body\",\"label\":\"EP Body\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},{\"key\":\"plex_preamp\",\"label\":\"EP Preamp\",\"type\":\"enum\",\"options\":[\"Off\",\"On\"]}]},\"Studio\":{\"label\":\"Studio\",\"knobs\":[\"comp_release\",\"comp_mode\",\"phaser_speed\",\"phaser_type\",\"phaser_pair\",\"tape_speed\"],\"params\":[{\"key\":\"comp_release\",\"label\":\"Comp Rel\",\"type\":\"enum\",\"options\":[\"Auto\",\"Fast\",\"Medium\",\"Slow\"]},{\"key\":\"comp_mode\",\"label\":\"Comp Mode\",\"type\":\"enum\",\"options\":[\"Both\",\"Limiter\",\"Comp\"]},{\"key\":\"phaser_speed\",\"label\":\"Ph Speed\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},{\"key\":\"phaser_type\",\"label\":\"Ph Type\",\"type\":\"enum\",\"options\":[\"Script\",\"Block\"]},{\"key\":\"phaser_pair\",\"label\":\"Ph Pair\",\"type\":\"enum\",\"options\":[\"Locked\",\"Free\"]},{\"key\":\"tape_speed\",\"label\":\"Tape Spd\",\"type\":\"enum\",\"options\":[\"38 cm/s\",\"76 cm/s\"]}]},"
     "\"Rhythms\":{"
       "\"label\":\"Rhythms\","
       "\"knobs\":[\"rhythm_1\",\"rhythm_2\",\"rhythm_3\",\"rhythm_4\",\"rhythm_5\",\"rhythm_6\",\"rhythm_7\",\"rhythm_8\"],"
@@ -1603,7 +1674,7 @@ static int get_param(void *instance, const char *key, char *buf, int buf_len) {
         int idx = atoi(key + 5) - 1;  /* 1-indexed */
         if (idx < 0 || idx > 7) return 0;
         int p = inst->current_page;
-        if (p < 0 || p > 4) p = 0;
+        if (p < 0 || p > 6) p = 0;
 
         const char *target = strchr(key, '_');
         if (!target) return 0;
@@ -1613,11 +1684,18 @@ static int get_param(void *instance, const char *key, char *buf, int buf_len) {
 
         if (strcmp(target, "name") == 0) {
             /* Empty slot (knob not mapped on this page) → no label */
-            if (KNOB_MAP_PAGE[p][idx].key[0] == '\0') return snprintf(buf, buf_len, "—");
+            if (!KNOB_MAP_PAGE[p][idx].key || KNOB_MAP_PAGE[p][idx].key[0] == '\0') return snprintf(buf, buf_len, "—");
             return snprintf(buf, buf_len, "%s", KNOB_MAP_PAGE[p][idx].label);
         }
         if (strcmp(target, "value") == 0) {
             const char *pkey = KNOB_MAP_PAGE[p][idx].key;
+            if (!pkey || !pkey[0]) return snprintf(buf, buf_len, "—");
+            int mo = machine_opt(pkey);
+            if (mo >= 0) {
+                if (MACHINE_OPTS[mo].n) return snprintf(buf, buf_len, "%s", MACHINE_OPTS[mo].opt[(int)inst->mopt[mo]]);
+                if (mo == MO_PH_SPEED) { float hz = phaser_speed_hz(inst->mopt[mo]); return hz > 0.0f ? snprintf(buf, buf_len, "%.2f Hz", hz) : snprintf(buf, buf_len, "Knob"); }
+                return snprintf(buf, buf_len, "%d%%", (int)(inst->mopt[mo] * 100.0f + 0.5f));
+            }
             if (pkey[0] == '\0') return snprintf(buf, buf_len, "—");
             /* Rhythm slots show the selected pattern name (or "Off") */
             if (strncmp(pkey, "rhythm_", 7) == 0) {
@@ -1728,6 +1806,8 @@ static int get_param(void *instance, const char *key, char *buf, int buf_len) {
     if (strcmp(key, "master_vol")   == 0) return snprintf(buf, buf_len, "%.4f", inst->master_vol);
     if (strcmp(key, "density")      == 0) return snprintf(buf, buf_len, "%.4f", inst->density);
     if (strcmp(key, "engine")       == 0) return snprintf(buf, buf_len, "%s", ENGINE_OPTS[inst->engine]);
+    int mo = machine_opt(key);
+    if (mo >= 0) return MACHINE_OPTS[mo].n ? snprintf(buf, buf_len, "%s", MACHINE_OPTS[mo].opt[(int)inst->mopt[mo]]) : snprintf(buf, buf_len, "%.4f", inst->mopt[mo]);
     if (strcmp(key, "delay_sync")   == 0) return snprintf(buf, buf_len, "%s", DELAY_SYNC_OPTS[inst->delay_sync]);
     if (strncmp(key, "rhythm_", 7) == 0) {
         int slot = atoi(key + 7) - 1;
@@ -1740,7 +1820,7 @@ static int get_param(void *instance, const char *key, char *buf, int buf_len) {
 
     /* State (serialize): 42 fields: 32 original + delay_sync + 8 rhythm slots + engine */
     if (strcmp(key, "state") == 0) {
-        return snprintf(buf, buf_len,
+        int len = snprintf(buf, buf_len,
             "%f %f %f %f %f %f %f %f "    /* 8 levels */
             "%f %f %f %f %f %f %f %f "    /* 8 fx */
             "%f %f %f %f %f %f %f %f "    /* 8 attitude */
@@ -1763,6 +1843,8 @@ static int get_param(void *instance, const char *key, char *buf, int buf_len) {
             inst->rhythm_slots[0], inst->rhythm_slots[1], inst->rhythm_slots[2],
             inst->rhythm_slots[3], inst->rhythm_slots[4], inst->rhythm_slots[5],
             inst->rhythm_slots[6], inst->rhythm_slots[7], inst->engine);
+        for (int i = 0; i < NUM_MACHINE_OPTS && len > 0 && len < buf_len; i++) len += snprintf(buf + len, buf_len - len, " %.4g", inst->mopt[i]);
+        return len;
     }
 
     /* Runtime module name — used by Shadow UI for the knob-popup prefix
@@ -1841,11 +1923,12 @@ static void render_1969(void *instance, int16_t *out_lr, int frames) {
     biquad_set_hpf      (&inst->attitude.hpf,  inst->hpf_freq_s, 0.707f,          SAMPLE_RATE);
     biquad_set_lowshelf (&inst->attitude.body, 80.0f,            inst->eq_body_s, SAMPLE_RATE);
     biquad_set_highshelf(&inst->attitude.air,  6000.0f,          inst->eq_air_s,  SAMPLE_RATE);
+    kd_a80_speed(&inst->attitude.a80, (int)inst->mopt[MO_TAPE_SPEED]);
     kd_a80_set(&inst->attitude.a80, inst->tape_amount_s, 0);     /* record level: 0 to +24 dB on the tape, taken off again on playback */
     kd_v72_set(&inst->attitude.v72, inst->preamp_drive_s, 0);    /* input level: inside the rating at 0, +30 dB at 1, loudness held */
 
     kd_synthi_set(&inst->attitude.filter, inst->filter_cutoff_s, inst->filter_reso_s, 0);
-    kd_phase90_set(&inst->attitude.phaser, inst->phaser_amount_s, 0.0f, 0, 0, 0);
+    kd_phase90_set(&inst->attitude.phaser, inst->phaser_amount_s, phaser_speed_hz(inst->mopt[MO_PH_SPEED]), (int)inst->mopt[MO_PH_TYPE], (int)inst->mopt[MO_PH_PAIR], 0);
 
     /* === Sequencer and drums: the block is cut where a step falls === */
     float drums[BLOCK_SIZE]; int done = 0;
@@ -1863,9 +1946,10 @@ static void render_1969(void *instance, int16_t *out_lr, int frames) {
 
     float left[BLOCK_SIZE], right[BLOCK_SIZE];
     attitude_process(&inst->attitude, drums, left, right, frames);
-    kd_emt156_set(&inst->comp, inst->bus_comp_s, 0.0f, 0);
+    static const float RELEASE[4] = {0.0f, 0.001f, 0.35f, 1.0f};      /* Auto, then the machine's manual release */
+    kd_emt156_set(&inst->comp, inst->bus_comp_s, RELEASE[(int)inst->mopt[MO_COMP_REL]], (int)inst->mopt[MO_COMP_MODE]);
     kd_emt156_process(&inst->comp, left, right, frames);
-    echo_process(&inst->echo, inst->delay_type, echo_time, inst->delay_sync, inst->delay_fb_s, inst->delay_mix_s, left, right, frames);
+    echo_process(&inst->echo, inst->mopt, inst->delay_type, echo_time, inst->delay_sync, inst->delay_fb_s, inst->delay_mix_s, left, right, frames);
 
     for (int i = 0; i < frames; i++) {
         float post_dly_l = left[i], post_dly_r = right[i];
