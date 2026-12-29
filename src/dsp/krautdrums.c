@@ -312,6 +312,7 @@ static inline float ladder_process(ladder_t *l, float in, float g, float k) {
 /* Drums: the 1969 circuit itself (kd_drummer1.h). The eight level groups are its eight knobs. */
 #include "kd_drummer1.h"
 #include "kd_rhythm.h"
+#include "kd_tape.h"
 #include "kd_classic.h"
 #define VOICE_GROUP_BASS    0
 #define VOICE_GROUP_CONGA   1
@@ -588,25 +589,12 @@ static const float ER_TAP_GAINS[REV_ER_TAPS]   = {0.85f, 0.70f, 0.55f, 0.45f, 0.
 
 /* Forward-declared state structs for Attitude and bus compressor (functions
  * implemented further down to keep the file's high-level grouping). */
-typedef struct {
-    /* V72/V76 transformer stage — HP-coupled saturation models the input
-     * transformer's bottom-end thickening (the "iron" feel of the V72).      */
-    float xfmr_state_l, xfmr_state_r;
-    /* Phaser allpass states — 4 stages × 2 channels */
-    float ap_x[4], ap_y[4];      /* left */
-    float ap_x_r[4], ap_y_r[4];  /* right */
-    float lfo_phase;              /* 0..1 over the LFO period */
-    /* EQ biquads (per-channel state) */
-    biquad_t hpf_l, hpf_r;
-    biquad_t body_l, body_r;
-    biquad_t air_l, air_r;
-    /* Studer A80 head-bump peaking biquads (gain scales with tape_amount) */
-    biquad_t tape_bump_l, tape_bump_r;
-    /* Synthi-style diode-ladder LPF (replaces the previous ZDF SVF —
-     * period-correct for Krautrock: VCS3, Wümme, Tangerine Dream).           */
-    ladder_t ladder_l, ladder_r;
-    /* Tape post-rolloff one-pole LPF */
-    float tape_lpf_l, tape_lpf_r;
+typedef struct {                          /* mono up to the phaser: the drums are one signal */
+    float    xfmr_state;                  /* preamp transformer */
+    kd_a80_t a80;                         /* Studer A80: record EQ, tape, playback, head bump */
+    biquad_t hpf, body, air;              /* EQ */
+    ladder_t ladder;                      /* low-pass */
+    float    ap_x[4], ap_y[4], ap_x_r[4], ap_y_r[4], lfo_phase;      /* phaser: two units, left and right */
 } attitude_state_t;
 
 typedef struct {
@@ -790,19 +778,10 @@ static void sequencer_step(kd_inst_t *inst, int step) {
 
 static void attitude_init(attitude_state_t *a) {
     memset(a, 0, sizeof(*a));
-    /* EQ + filter biquads — render_block recomputes coefs per block based on
-     * current param values. Initial coefs are identity-ish so the first block
-     * after instantiation produces predictable output. */
-    biquad_set_hpf      (&a->hpf_l,       60.0f,   0.707f, SAMPLE_RATE);
-    biquad_set_hpf      (&a->hpf_r,       60.0f,   0.707f, SAMPLE_RATE);
-    biquad_set_lowshelf (&a->body_l,      80.0f,   0.0f,   SAMPLE_RATE);
-    biquad_set_lowshelf (&a->body_r,      80.0f,   0.0f,   SAMPLE_RATE);
-    biquad_set_highshelf(&a->air_l,     6000.0f,   0.0f,   SAMPLE_RATE);
-    biquad_set_highshelf(&a->air_r,     6000.0f,   0.0f,   SAMPLE_RATE);
-    biquad_set_peaking  (&a->tape_bump_l, 120.0f,  1.5f,   0.0f, SAMPLE_RATE);
-    biquad_set_peaking  (&a->tape_bump_r, 120.0f,  1.5f,   0.0f, SAMPLE_RATE);
-    ladder_reset(&a->ladder_l);
-    ladder_reset(&a->ladder_r);
+    kd_a80_init(&a->a80, SAMPLE_RATE);
+    biquad_set_hpf      (&a->hpf,    60.0f, 0.707f, SAMPLE_RATE);
+    biquad_set_lowshelf (&a->body,   80.0f, 0.0f,   SAMPLE_RATE);
+    biquad_set_highshelf(&a->air,  6000.0f, 0.0f,   SAMPLE_RATE);
 }
 
 /* V72/V76 input transformer stage — high-pass coupled tanh shaped through
@@ -828,18 +807,6 @@ static inline float preamp_saturate(float x, float drive) {
     return fast_tanh(biased) - fast_tanh(0.10f);
 }
 
-/* Studer A80 tape stage — cubic soft-clip emphasising 3rd-harmonic content
- * (dominant tape-hysteresis product). Like the preamp, no post-normalization:
- * the gain IS part of the tape character.                                      */
-static inline float tape_saturate(float x, float drive) {
-    if (drive < 1.001f) return x;                       /* bypass at knob 0% */
-    float y = x * drive;
-    if (y > 1.5f)       y = 1.0f;
-    else if (y < -1.5f) y = -1.0f;
-    else                y = y - (y * y * y) * (1.0f / 6.75f);
-    return y;
-}
-
 /* 4-stage 1-pole allpass cascade — the Phase 90 / Maestro PS-1A model.
  * coef = (1 - g) / (1 + g) where g = tan(pi * f / sr). f sweeps with LFO. */
 static inline float phaser_4stage(float in, float coef, float *x, float *y) {
@@ -853,65 +820,18 @@ static inline float phaser_4stage(float in, float coef, float *x, float *y) {
     return v;
 }
 
-/* Process one stereo sample through the full Attitude chain. All expensive
- * coefficients (HPF, body/air shelves, tape head-bump, diode-ladder g/k,
- * phaser coefs) are precomputed once per block in render_block and passed
- * in here to keep per-sample cost transcendental-free.                          */
-static inline void attitude_process(attitude_state_t *a,
-                                    float *l, float *r,
-                                    float preamp_pregain, float tape_pregain,
-                                    float tape_lpf_coef,
-                                    float ladder_g, float ladder_k,
-                                    float phaser_coef_l, float phaser_coef_r,
-                                    float phaser_wet) {
-    /* === 1. V72 transformer stage (low-end iron) === */
-    float xl = v72_transformer(*l, &a->xfmr_state_l);
-    float xr = v72_transformer(*r, &a->xfmr_state_r);
-
-    /* === 2. V72 tube saturation (asymmetric tanh) === */
-    xl = preamp_saturate(xl, preamp_pregain);
-    xr = preamp_saturate(xr, preamp_pregain);
-
-    /* === 3. A80 tape saturation (cubic clip) === */
-    xl = tape_saturate(xl, tape_pregain);
-    xr = tape_saturate(xr, tape_pregain);
-
-    /* === 4. A80 tape head-bump (peaking biquad ~120 Hz, gain scales w/ tape) === */
-    xl = biquad_tick(&a->tape_bump_l, xl);
-    xr = biquad_tick(&a->tape_bump_r, xr);
-
-    /* === 5. Tape HF rolloff (one-pole LPF, coef scales with tape_amount) === */
-    a->tape_lpf_l += tape_lpf_coef * (xl - a->tape_lpf_l) + DENORM_EPS;
-    a->tape_lpf_r += tape_lpf_coef * (xr - a->tape_lpf_r) + DENORM_EPS;
-    xl = a->tape_lpf_l;
-    xr = a->tape_lpf_r;
-
-    /* === 6. HPF (Butterworth) === */
-    xl = biquad_tick(&a->hpf_l, xl);
-    xr = biquad_tick(&a->hpf_r, xr);
-
-    /* === 7. Body — low shelf at 80 Hz === */
-    xl = biquad_tick(&a->body_l, xl);
-    xr = biquad_tick(&a->body_r, xr);
-
-    /* === 8. Air — high shelf at 6 kHz === */
-    xl = biquad_tick(&a->air_l, xl);
-    xr = biquad_tick(&a->air_r, xr);
-
-    /* === 9. Synthi-style diode-ladder LPF (replaces previous SVF) === */
-    xl = ladder_process(&a->ladder_l, xl, ladder_g, ladder_k);
-    xr = ladder_process(&a->ladder_r, xr, ladder_g, ladder_k);
-
-    /* === 10. Phase 90 phaser (rate + depth grow with amount) === */
-    if (phaser_wet > 0.001f) {
-        float phl = phaser_4stage(xl, phaser_coef_l, a->ap_x,   a->ap_y);
-        float phr = phaser_4stage(xr, phaser_coef_r, a->ap_x_r, a->ap_y_r);
-        xl = xl * (1.0f - phaser_wet * 0.5f) + phl * phaser_wet * 0.5f;
-        xr = xr * (1.0f - phaser_wet * 0.5f) + phr * phaser_wet * 0.5f;
-    }
-
-    *l = xl;
-    *r = xr;
+/* The studio chain, a block at a time: preamp, tape, EQ, filter in mono, then the phaser opens it to left and right */
+static void attitude_process(attitude_state_t *a, float *x, float *l, float *r, int n, float preamp_pregain, float ladder_g, float ladder_k,
+                             float phaser_coef_l, float phaser_coef_r, float phaser_wet) {
+    for (int i = 0; i < n; i++) x[i] = preamp_saturate(v72_transformer(x[i], &a->xfmr_state), preamp_pregain);
+    kd_a80_process(&a->a80, x, n);
+    for (int i = 0; i < n; i++) x[i] = ladder_process(&a->ladder, biquad_tick(&a->air, biquad_tick(&a->body, biquad_tick(&a->hpf, x[i]))), ladder_g, ladder_k);
+    if (phaser_wet > 0.001f)
+        for (int i = 0; i < n; i++) {
+            float w = phaser_wet * 0.5f, d = x[i] * (1.0f - w);
+            l[i] = d + w * phaser_4stage(x[i], phaser_coef_l, a->ap_x, a->ap_y); r[i] = d + w * phaser_4stage(x[i], phaser_coef_r, a->ap_x_r, a->ap_y_r);
+        }
+    else for (int i = 0; i < n; i++) l[i] = r[i] = x[i];
 }
 
 /* ──────────────────────────────────────────────────────────────────────────────
@@ -1603,6 +1523,7 @@ static void *create_instance(const char *module_dir, const char *json_defaults) 
     delay_init(&inst->delay);
     reverb_init(&inst->reverb);
     attitude_init(&inst->attitude);
+    kd_a80_set(&inst->attitude.a80, inst->tape_amount, 1);
     compressor_init(&inst->bus_comp_state);
 
     update_clock_inc(inst);
@@ -2353,28 +2274,11 @@ static void render_1969(void *instance, int16_t *out_lr, int frames) {
     /* === Attitude — per-block coefficient setup (reads smoothed knobs) ===
      * Recompute filter coefs once per block (~2.9 ms), avoids per-sample cosf/tanf.
      * Smoothing in the *_s values prevents knob clicks from propagating to coefs. */
-    biquad_set_hpf      (&inst->attitude.hpf_l,  inst->hpf_freq_s,  0.707f,           SAMPLE_RATE);
-    biquad_set_hpf      (&inst->attitude.hpf_r,  inst->hpf_freq_s,  0.707f,           SAMPLE_RATE);
-    biquad_set_lowshelf (&inst->attitude.body_l, 80.0f,             inst->eq_body_s,  SAMPLE_RATE);
-    biquad_set_lowshelf (&inst->attitude.body_r, 80.0f,             inst->eq_body_s,  SAMPLE_RATE);
-    biquad_set_highshelf(&inst->attitude.air_l,  6000.0f,           inst->eq_air_s,   SAMPLE_RATE);
-    biquad_set_highshelf(&inst->attitude.air_r,  6000.0f,           inst->eq_air_s,   SAMPLE_RATE);
-
-    /* A80 tape head-bump @ ~120 Hz, Q=1.5, gain scales with tape_amount (0..+4 dB) */
-    float tape_bump_db = inst->tape_amount_s * 4.0f;
-    biquad_set_peaking(&inst->attitude.tape_bump_l, 120.0f, 1.5f, tape_bump_db, SAMPLE_RATE);
-    biquad_set_peaking(&inst->attitude.tape_bump_r, 120.0f, 1.5f, tape_bump_db, SAMPLE_RATE);
-
-    /* Preamp + tape pre-gains (drive into saturation curves) */
-    float preamp_pregain = 1.0f + inst->preamp_drive_s * 5.0f;   /* 1× to 6× (15 dB) */
-    float tape_pregain   = 1.0f + inst->tape_amount_s  * 3.0f;   /* 1× to 4× (12 dB) */
-
-    /* Tape post-rolloff one-pole LPF coef (cutoff sweeps 18 kHz → 5 kHz with tape) */
-    float tape_cutoff_hz = 18000.0f - inst->tape_amount_s * 13000.0f;
-    if (tape_cutoff_hz > 18000.0f) tape_cutoff_hz = 18000.0f;
-    if (tape_cutoff_hz < 1000.0f)  tape_cutoff_hz = 1000.0f;
-    float tape_lpf_coef = 1.0f - expf(-2.0f * M_PI * tape_cutoff_hz / SAMPLE_RATE);
-    if (tape_lpf_coef > 1.0f) tape_lpf_coef = 1.0f;
+    biquad_set_hpf      (&inst->attitude.hpf,  inst->hpf_freq_s, 0.707f,          SAMPLE_RATE);
+    biquad_set_lowshelf (&inst->attitude.body, 80.0f,            inst->eq_body_s, SAMPLE_RATE);
+    biquad_set_highshelf(&inst->attitude.air,  6000.0f,          inst->eq_air_s,  SAMPLE_RATE);
+    kd_a80_set(&inst->attitude.a80, inst->tape_amount_s, 0);     /* record level: 0 to +24 dB on the tape, taken off again on playback */
+    float preamp_pregain = 1.0f + inst->preamp_drive_s * 5.0f;   /* 1x to 6x (15 dB) */
 
     /* Synthi-style diode-ladder LPF — per-stage coefficient + reso feedback */
     float ladder_freq = inst->filter_cutoff_s;
@@ -2423,18 +2327,11 @@ static void render_1969(void *instance, int16_t *out_lr, int frames) {
     }
     kd_drums_render(&inst->drums, drums + done, frames - done);
 
+    float left[BLOCK_SIZE], right[BLOCK_SIZE];
+    attitude_process(&inst->attitude, drums, left, right, frames, preamp_pregain, ladder_g, ladder_k, phaser_coef_l, phaser_coef_r, phaser_wet);
+
     for (int i = 0; i < frames; i++) {
-        float mix = drums[i];
-
-        /* === Stereo split — everything from here is stereo === */
-        float att_l = mix;
-        float att_r = mix;
-
-        /* === Attitude — pre-FX studio chain (V72 + A80 + EQ + ladder + Phase 90) === */
-        attitude_process(&inst->attitude, &att_l, &att_r,
-                         preamp_pregain, tape_pregain, tape_lpf_coef,
-                         ladder_g, ladder_k,
-                         phaser_coef_l, phaser_coef_r, phaser_wet);
+        float att_l = left[i], att_r = right[i];
 
         /* === Bus Compressor (EMT 156 / Neumann broadcast limiter macro) === */
         compressor_process(&inst->bus_comp_state, &att_l, &att_r, inst->bus_comp_s);
