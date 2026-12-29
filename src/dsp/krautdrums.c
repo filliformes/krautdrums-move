@@ -1,27 +1,17 @@
-/**
- * KrautDrums — 16-voice tonal drum machine for Ableton Move
- * Modeled on the 1969 Elka Drummer One.
+/* KrautDrums: the 1969 Elka Drummer One and the studio around it, for Ableton Move (Schwung sound generator).  Filliformes, MIT.
  *
- * Author:  Vincent Filliforme
- * License: MIT
+ * Two engines behind one menu entry (Engine): "1969", made from the schematics of the machines, and "Old", the instrument as it
+ * was before (kd_classic.c, never changed). This file is the shell: parameters, menus, state, pads, clock, and the order of the 1969 chain:
  *
- * Architecture:
- *   16 always-allocated voices (9 base + 7 variations).
- *   Each voice = 1 or 2 high-Q biquad bandpass resonators + AD envelope.
- *   Triggered by impulse injection (one-sample delta).
+ *   drums (kd_drummer1.h, rhythms kd_rhythm.h) -> Telefunken V72 (kd_v72.h) -> Studer A80 (kd_tape.h) -> HPF, Body, Air ->
+ *   EMS Synthi filter (kd_synthi.h) -> two MXR Phase 90 (kd_phase90.h), stereo from here -> EMT 156 (kd_emt156.h) ->
+ *   Echoplex EP-3, Binson Echorec or Roland RE-201 (kd_ep3.h, kd_echorec.h, kd_re201.h) ->
+ *   EMT 140, AKG BX20 or echo chamber (kd_plate.h, kd_bx20.h, kd_chamber.h) -> volume -> limiter
  *
- * Pad layout:
- *   Left 16 pads  (notes 36-39, 44-47, 52-55, 60-63) = 16 latching rhythm patterns.
- *   Right 16 pads (notes 40-43, 48-51, 56-59, 64-67) = 16 momentary voice triggers.
- *
- * Master signal chain:
- *   voices_sum → attitude (preamp+tape+EQ+SVF+phaser) → bus_comp → delay
- *              → reverb → master_vol → limiter → out
- *
- * Audio: 44100 Hz, 128 frames/block, stereo interleaved int16 output.
- * API:   plugin_api_v2_t  (8 fields including get_error = NULL).
+ * Each machine has its page in docs/circuits (sources, every part, acceptance numbers) and its check in tools/circuits.
+ * Pads: left half, notes 36 to 51, sixteen drums; right half, notes 52 to 67, sixteen rhythms that latch and combine.
+ * 44100 Hz, 128 frames, stereo int16. API: plugin_api_v2_t, 8 fields, get_error = NULL.
  */
-
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -40,33 +30,6 @@
 #define ECHO_RING         196608     /* tape memory, 4.46 s: a whole note (1/1) at 60 BPM is 4 s */
 #define NUM_RHYTHM_OPTS   17    /* Off + 16 rhythm patterns */
 #define NUM_RHYTHM_SLOTS  8     /* simultaneous rhythm channels on Rhythms page */
-#define REV_COMB_COUNT    4
-#define REV_AP_COUNT      2
-#define REV_DISP_COUNT    6    /* dispersion allpasses for BX20 spring (Parker 2011) */
-#define REV_DISP_BUFLEN   256  /* max delay per dispersion allpass (longer = sharper chirp slope) */
-#define REV_ER_BUFLEN     2400 /* ~54 ms — tap delay for chamber early reflections */
-#define REV_ER_TAPS       6
-
-/* Dattorro 1997 plate reverb topology — sample lengths from the original
- * AES paper, scaled from 29.761 kHz → 44.1 kHz (×1.482).  These are the
- * tank "magic numbers" Dattorro published; they're reused by Mutable
- * Instruments clouds, Faust dattorro_rev, and most modern plate emulations.
- *
- * Buffer sizes are next-power-of-2 above the actual lengths so the index
- * wrap is a cheap mask.                                                       */
-#define DAT_PRE_LEN          240   /* ~5.4 ms input pre-delay */
-#define DAT_DIF_A_LEN        211
-#define DAT_DIF_B_LEN        159
-#define DAT_DIF_C_LEN        562
-#define DAT_DIF_D_LEN        411
-#define DAT_TA_MOD_AP_LEN    996
-#define DAT_TA_DELAY1_LEN    6598
-#define DAT_TA_STATIC_AP_LEN 2667
-#define DAT_TA_DELAY2_LEN    5512
-#define DAT_TB_MOD_AP_LEN    1322
-#define DAT_TB_DELAY1_LEN    6249
-#define DAT_TB_STATIC_AP_LEN 3936
-#define DAT_TB_DELAY2_LEN    4687
 
 /* Anti-denormal constant: ~1e-25 escapes ARM's denormal range (smallest normal
  * float32 is ~1.18e-38). Adding to filter states prevents 30-50× CPU stalls
@@ -120,31 +83,6 @@ typedef struct {
     float a1, a2;
     float z1, z2;       /* state */
 } biquad_t;
-
-static void biquad_set_bpf(biquad_t *bq, float f0, float Q, float fs) {
-    if (f0 < 20.0f) f0 = 20.0f;
-    if (f0 > fs * 0.45f) f0 = fs * 0.45f;
-    if (Q < 0.5f) Q = 0.5f;
-
-    float w0    = 2.0f * M_PI * f0 / fs;
-    float cos_w = cosf(w0);
-    float sin_w = sinf(w0);
-    float alpha = sin_w / (2.0f * Q);
-
-    float b0 = alpha;
-    float b1 = 0.0f;
-    float b2 = -alpha;
-    float a0 = 1.0f + alpha;
-    float a1 = -2.0f * cos_w;
-    float a2 = 1.0f - alpha;
-
-    float inv_a0 = 1.0f / a0;
-    bq->b0 = b0 * inv_a0;
-    bq->b1 = b1 * inv_a0;
-    bq->b2 = b2 * inv_a0;
-    bq->a1 = a1 * inv_a0;
-    bq->a2 = a2 * inv_a0;
-}
 
 /* High-pass biquad (Audio EQ Cookbook). Q ~0.707 = Butterworth response. */
 static void biquad_set_hpf(biquad_t *bq, float f0, float Q, float fs) {
@@ -231,34 +169,6 @@ static void biquad_set_highshelf(biquad_t *bq, float f0, float gain_db, float fs
     bq->a2 = a2 * inv_a0;
 }
 
-/* Peaking EQ biquad (Audio EQ Cookbook). Bell shape centered on f0.
- * Used for the EP-3 head-bump shelf and Studer A80 head-bump.            */
-static void biquad_set_peaking(biquad_t *bq, float f0, float Q, float gain_db, float fs) {
-    if (f0 < 20.0f)         f0 = 20.0f;
-    if (f0 > fs * 0.45f)    f0 = fs * 0.45f;
-    if (Q < 0.1f)           Q = 0.1f;
-
-    float A     = powf(10.0f, gain_db / 40.0f);
-    float w0    = 2.0f * M_PI * f0 / fs;
-    float cos_w = cosf(w0);
-    float sin_w = sinf(w0);
-    float alpha = sin_w / (2.0f * Q);
-
-    float b0 = 1.0f + alpha * A;
-    float b1 = -2.0f * cos_w;
-    float b2 = 1.0f - alpha * A;
-    float a0 = 1.0f + alpha / A;
-    float a1 = -2.0f * cos_w;
-    float a2 = 1.0f - alpha / A;
-
-    float inv_a0 = 1.0f / a0;
-    bq->b0 = b0 * inv_a0;
-    bq->b1 = b1 * inv_a0;
-    bq->b2 = b2 * inv_a0;
-    bq->a1 = a1 * inv_a0;
-    bq->a2 = a2 * inv_a0;
-}
-
 static inline float biquad_tick(biquad_t *bq, float in) {
     /* Direct Form II Transposed — numerically robust */
     float out = bq->b0 * in + bq->z1;
@@ -282,6 +192,9 @@ static inline void biquad_reset(biquad_t *bq) {
 #include "kd_ep3.h"
 #include "kd_echorec.h"
 #include "kd_re201.h"
+#include "kd_plate.h"
+#include "kd_chamber.h"
+#include "kd_bx20.h"
 #include "kd_classic.h"
 #define VOICE_GROUP_BASS    0
 #define VOICE_GROUP_CONGA   1
@@ -356,95 +269,12 @@ typedef struct {
     float gain;                           /* fades the wet signal out before a change of machine */
 } echo_t;
 
-/* ──────────────────────────────────────────────────────────────────────────────
- * Multi-mode reverb modeled after three studio classics
- *
- *   0 — PLATE     → EMT 140 (1957)        4×8-foot suspended steel plate.
- *                                         Dense modal cluster, no early reflections,
- *                                         dispersive, slightly metallic upper-mids.
- *                                         Heard on: Autobahn, Phaedra, Cluster, Neu! 75.
- *
- *   1 — SPRING    → AKG BX20 (1965)        Twin torsion-spring tank with motional
- *                                         feedback damping. Distinctive chirp from
- *                                         dispersive wave propagation. Brighter,
- *                                         rattlier, more attack than plate.
- *
- *   2 — CHAMBER   → Live Echo Chamber      Conny Plank / Hansa Meistersaal-style
- *                                         basement/stairwell with speaker→mic.
- *                                         Distinct early reflections + diffuse
- *                                         tail. 3D, asymmetric, less metallic.
- *
- * All three share the same comb+allpass back-end (Schroeder/Moorer); each adds a
- * front-end stage to shape early-time behavior:
- *
- *   Plate:    Dattorro 1997 figure-8 tank — true plate density, stereo out
- *   Spring:   [dispersion allpass cascade (Parker) → comb bank → allpass]
- *   Chamber:  [tapped ER → comb bank → allpass]   (discrete + diffuse)
- *
- * Sources: Dattorro 1997 "Effect Design Part 1: Reverberator and Other Filters"
- * (JAES 45/9); Parker 2011 "Spring Reverb Emulation Using Dispersive Allpass
- * Filters" (DAFx); Bilbao 2009; BlakeC27 EMT 140 LTSpice analysis; UA AKG
- * BX20 / EMT 140 manuals; Schroeder 1962; Moorer 1979.
- * ────────────────────────────────────────────────────────────────────────────── */
-
+/* The three reverbs share one memory; only one runs, none at Reverb Mix 0. Mono in, stereo out. */
 typedef struct {
-    /* === Spring + Chamber tail: classic Schroeder comb bank + 2 allpass diffusers === */
-    float comb_buf[REV_COMB_COUNT][1400];   /* sized for longest comb (1356) + headroom */
-    int   comb_idx[REV_COMB_COUNT];
-    float comb_lpf[REV_COMB_COUNT];          /* one-pole LPF state in feedback */
-    int   comb_len[REV_COMB_COUNT];
-    float ap_buf[REV_AP_COUNT][800];
-    int   ap_idx[REV_AP_COUNT];
-    int   ap_len[REV_AP_COUNT];
-
-    /* === Spring mode: dispersive allpass cascade for BX20 chirp === */
-    float disp_buf[REV_DISP_COUNT][REV_DISP_BUFLEN];
-    int   disp_idx[REV_DISP_COUNT];
-    int   disp_len[REV_DISP_COUNT];
-
-    /* === Chamber mode: tapped early-reflection delay line === */
-    float er_buf[REV_ER_BUFLEN];
-    int   er_idx;
-
-    /* === Plate mode: Dattorro 1997 figure-8 tank === */
-    float dat_pre[256];          int dat_pre_idx;     /* input pre-delay (5.4 ms)        */
-    float dat_dif_a[256];        int dat_dif_a_idx;   /* input diffuser 1                */
-    float dat_dif_b[256];        int dat_dif_b_idx;   /* input diffuser 2                */
-    float dat_dif_c[768];        int dat_dif_c_idx;   /* input diffuser 3                */
-    float dat_dif_d[512];        int dat_dif_d_idx;   /* input diffuser 4                */
-    float dat_ta_mod_ap[1024];   int dat_ta_mod_ap_idx; /* tank A modulated allpass     */
-    float dat_ta_delay1[8192];   int dat_ta_delay1_idx; /* tank A delay 1               */
-    float dat_ta_lpf;                                   /* tank A damping LPF state     */
-    float dat_ta_static_ap[3072];int dat_ta_static_ap_idx; /* tank A static allpass     */
-    float dat_ta_delay2[8192];   int dat_ta_delay2_idx; /* tank A delay 2               */
-    float dat_tb_mod_ap[2048];   int dat_tb_mod_ap_idx; /* tank B modulated allpass     */
-    float dat_tb_delay1[8192];   int dat_tb_delay1_idx; /* tank B delay 1               */
-    float dat_tb_lpf;                                   /* tank B damping LPF state     */
-    float dat_tb_static_ap[4096];int dat_tb_static_ap_idx; /* tank B static allpass     */
-    float dat_tb_delay2[8192];   int dat_tb_delay2_idx; /* tank B delay 2               */
-    float dat_mod_phase;                                /* shared LFO for mod allpasses */
-    float dat_cross_a, dat_cross_b;                     /* cross-feedback last-sample   */
-} reverb_state_t;
-
-/* Comb delays — primes-ish, classic Schroeder/Moorer values, work for all modes */
-static const int COMB_LENGTHS[REV_COMB_COUNT] = {1117, 1188, 1277, 1356};
-static const int AP_LENGTHS[REV_AP_COUNT]      = {225, 556};
-
-/* Spring dispersion allpass delays — Parker 2011 / Bilbao 2009 BX20 model.
- * Lengths spread across 30-200 samples (mutually-prime), allpass coefficient
- * 0.75. This produces the *frequency-dependent group delay* characteristic
- * of torsion-spring wave propagation, where high frequencies arrive sooner
- * than low frequencies — the recognizable "downward chirp" of BX20-class
- * tanks. Six longer cascaded allpasses give the right slope without the
- * thinness that 12 short ones produce.                                        */
-static const int DISP_LENGTHS[REV_DISP_COUNT] = { 31, 47, 73, 109, 157, 199 };
-
-/* Chamber early-reflection tap positions (samples) and per-tap gains.
- * Times: ~7.0, 13.5, 21, 28.5, 38, 51 ms — typical for a small 4×8m room with
- * speaker→mic at ~3-5m distance, irregular wall positions. Gains decrease with
- * delay (~1/r law for direct→wall→mic distance increases) */
-static const int   ER_TAP_SAMPLES[REV_ER_TAPS] = {310, 595, 925, 1255, 1675, 2245};
-static const float ER_TAP_GAINS[REV_ER_TAPS]   = {0.85f, 0.70f, 0.55f, 0.45f, 0.35f, 0.25f};
+    union { kd_plate_t plate; kd_bx20_t bx20; kd_chamber_t chamber; } m;
+    int   type;                           /* 0 plate, 1 spring, 2 chamber; -1 = asleep */
+    float gain;                           /* fades the wet signal out before a change */
+} reverb_t;
 
 /* Forward-declared state structs for Attitude and bus compressor (functions
  * implemented further down to keep the file's high-level grouping). */
@@ -497,7 +327,7 @@ typedef struct {
     float         bus_comp;              /* 0..1 — EMT 156 / Neumann broadcast limiter macro */
     float         all_decay;            /* 0..1 → 1.0× to 4.0× decay multiplier */
     echo_t        echo;
-    reverb_state_t reverb;
+    reverb_t      reverb;
     kd_emt156_t    comp;                  /* EMT 156 */
 
     /* === Attitude (Menu 3) — pre-FX studio chain coloration === */
@@ -642,359 +472,22 @@ static void echo_process(echo_t *e, const float *o, int type, float seconds, int
     for (int i = 0; i < n; i++) { float w = wet[i] * mix * (g0 + (g1 - g0) * (float)i / (float)n); l[i] = l[i] * (1.0f - mix) + w; r[i] = r[i] * (1.0f - mix) + w; }
 }
 
-/* ──────────────────────────────────────────────────────────────────────────────
- * FX — multi-mode reverb (EMT 140 / AKG BX20 / Echo Chamber)
- * ────────────────────────────────────────────────────────────────────────────── */
+/* ---- Reverb: EMT 140 plate, AKG BX20 spring, echo chamber ---- */
+static void reverb_init(reverb_t *v) { v->type = -1; v->gain = 0.0f; }
 
-static void reverb_init(reverb_state_t *r) {
-    memset(r, 0, sizeof(*r));
-    for (int i = 0; i < REV_COMB_COUNT; i++) r->comb_len[i] = COMB_LENGTHS[i];
-    for (int i = 0; i < REV_AP_COUNT; i++)    r->ap_len[i]   = AP_LENGTHS[i];
-    for (int i = 0; i < REV_DISP_COUNT; i++)  r->disp_len[i] = DISP_LENGTHS[i];
-}
-
-static inline float comb_process(reverb_state_t *r, int i, float in, float fb_gain, float damp) {
-    int idx = r->comb_idx[i];
-    int len = r->comb_len[i];
-    if (idx >= len) idx = 0;
-    float delayed = r->comb_buf[i][idx];
-    /* One-pole LPF in feedback for damping (denormal-guarded) */
-    r->comb_lpf[i] += damp * (delayed - r->comb_lpf[i]) + DENORM_EPS;
-    r->comb_buf[i][idx] = in + r->comb_lpf[i] * fb_gain;
-    idx++;
-    if (idx >= len) idx = 0;
-    r->comb_idx[i] = idx;
-    return delayed;
-}
-
-static inline float ap_process(reverb_state_t *r, int i, float in) {
-    const float ap_gain = 0.5f;
-    int idx = r->ap_idx[i];
-    int len = r->ap_len[i];
-    if (idx >= len) idx = 0;
-    float delayed = r->ap_buf[i][idx];
-    float out = -in + delayed;
-    /* Denormal-guarded write */
-    r->ap_buf[i][idx] = in + delayed * ap_gain + DENORM_EPS;
-    idx++;
-    if (idx >= len) idx = 0;
-    r->ap_idx[i] = idx;
-    return out;
-}
-
-/* Schroeder allpass for spring dispersion cascade.
- * Each stage: y[n] = -g*x[n] + x[n-N] + g*y[n-N], with N samples of delay.
- * Cascading produces the characteristic "chirp" of dispersive wave propagation. */
-static inline float disp_ap_process(reverb_state_t *r, int i, float in, float g) {
-    int idx = r->disp_idx[i];
-    int len = r->disp_len[i];
-    if (idx >= len) idx = 0;
-    float delayed = r->disp_buf[i][idx];
-    float out = -g * in + delayed;
-    r->disp_buf[i][idx] = in + g * out + DENORM_EPS;
-    idx++;
-    if (idx >= len) idx = 0;
-    r->disp_idx[i] = idx;
-    return out;
-}
-
-/* Run the common comb-bank + 2 series allpass tail.
- * Used by all three modes; differences come from input pre-processing. */
-static inline float reverb_tail(reverb_state_t *r, float in, float fb_gain, float damp) {
-    float comb_sum = 0.0f;
-    for (int i = 0; i < REV_COMB_COUNT; i++) {
-        comb_sum += comb_process(r, i, in, fb_gain, damp);
+static void reverb_process(reverb_t *v, int type, float decay, float tone, float mix, float *l, float *r, int n) {
+    float in[BLOCK_SIZE], wl[BLOCK_SIZE], wr[BLOCK_SIZE]; int fresh = 0;
+    if (mix < 0.0005f && v->gain <= 0.0f) { v->type = -1; return; }
+    if (v->type != type && v->gain <= 0.0f) {
+        if (type == 0) kd_plate_init(&v->m.plate, SAMPLE_RATE); else if (type == 1) kd_bx20_init(&v->m.bx20, SAMPLE_RATE); else kd_chamber_init(&v->m.chamber, SAMPLE_RATE);
+        v->type = type; fresh = 1;
     }
-    comb_sum *= 0.25f;  /* normalize 4 comb sum */
-    float ap = ap_process(r, 0, comb_sum);
-    ap = ap_process(r, 1, ap);
-    return ap;
-}
-
-/* ── 0: PLATE (EMT 140) — Dattorro 1997 figure-8 tank ──────────────────────
- * Topology (per Dattorro JAES 1997 §3):
- *   in → pre-delay → 4 input diffusers (allpass cascade)
- *      → split into two cross-coupled tanks. Each tank is:
- *          [modulated_ap → delay1 → damping_lpf → static_ap → delay2]
- *      Tank A's output (×decay) feeds tank B's input, and vice-versa.
- *      Stereo output = weighted multi-tap sum from both tanks (Dattorro's
- *      published tap positions, scaled to 44.1 kHz).
- * The figure-8 cross-coupling is what gives this its true "plate" density —
- * the tail is dense and slightly metallic from sample 0, with no early-
- * reflection comb-filter "chorus-y" signature.                                */
-static void reverb_process_plate_stereo(reverb_state_t *r, float in,
-                                        float decay_norm, float tone_norm,
-                                        float *out_l, float *out_r) {
-    /* Decay range: 0.10..0.95 — much wider than Dattorro's stock 0.5..0.85.
-     * At 0.10 the cross-feedback is weak → tail dies in ~250 ms (audible but
-     * snappy). At 0.95 the tank approaches self-sustain → 10 sec EMT-140
-     * lush tail Cluster favoured. Floor pushed low so even "minimum" decay
-     * is genuinely short for a drum machine context.                          */
-    float decay = 0.10f + decay_norm * 0.85f;
-    /* Damping LPF coefficient — controls dark→bright tone of the tail.
-     * tone_norm=0 → heavy damping (dark/dub plate), tone_norm=1 → bright EMT */
-    float damp  = 0.05f + tone_norm * 0.55f;
-
-    /* Input diffuser allpass coefficients (Dattorro §3 fig 4) */
-    const float dif_g_ab = 0.75f;
-    const float dif_g_cd = 0.625f;
-    /* Tank allpass coefficients */
-    const float ta_mod_g    = -0.7f;
-    const float ta_static_g =  0.5f;
-    const float tb_mod_g    = -0.7f;
-    const float tb_static_g =  0.5f;
-
-    /* === Pre-delay === */
-    r->dat_pre[r->dat_pre_idx] = in;
-    int read = r->dat_pre_idx - DAT_PRE_LEN;
-    if (read < 0) read += 256;
-    float x = r->dat_pre[read];
-    r->dat_pre_idx = (r->dat_pre_idx + 1) & 255;
-
-    /* === 4 input diffusers (series allpass cascade) — schroeder allpass
-     *   y[n] = -g·x[n] + d[n-N];   d[n] = x[n] + g·y[n]                       */
-    {
-        int idx = r->dat_dif_a_idx;
-        int rd  = idx - DAT_DIF_A_LEN; if (rd < 0) rd += 256;
-        float d = r->dat_dif_a[rd];
-        float y = -dif_g_ab * x + d;
-        r->dat_dif_a[idx] = x + dif_g_ab * y + DENORM_EPS;
-        r->dat_dif_a_idx  = (idx + 1) & 255;
-        x = y;
-    }
-    {
-        int idx = r->dat_dif_b_idx;
-        int rd  = idx - DAT_DIF_B_LEN; if (rd < 0) rd += 256;
-        float d = r->dat_dif_b[rd];
-        float y = -dif_g_ab * x + d;
-        r->dat_dif_b[idx] = x + dif_g_ab * y + DENORM_EPS;
-        r->dat_dif_b_idx  = (idx + 1) & 255;
-        x = y;
-    }
-    {
-        int idx = r->dat_dif_c_idx;
-        int rd  = idx - DAT_DIF_C_LEN; if (rd < 0) rd += 768;
-        float d = r->dat_dif_c[rd];
-        float y = -dif_g_cd * x + d;
-        r->dat_dif_c[idx] = x + dif_g_cd * y + DENORM_EPS;
-        r->dat_dif_c_idx  = (idx + 1) % 768;
-        x = y;
-    }
-    {
-        int idx = r->dat_dif_d_idx;
-        int rd  = idx - DAT_DIF_D_LEN; if (rd < 0) rd += 512;
-        float d = r->dat_dif_d[rd];
-        float y = -dif_g_cd * x + d;
-        r->dat_dif_d[idx] = x + dif_g_cd * y + DENORM_EPS;
-        r->dat_dif_d_idx  = (idx + 1) & 511;
-        x = y;
-    }
-
-    /* === LFO advance for the two modulated allpasses (Dattorro §3.3)         */
-    r->dat_mod_phase += 1.0f / SAMPLE_RATE;       /* ~1 Hz LFO */
-    if (r->dat_mod_phase >= 1.0f) r->dat_mod_phase -= 1.0f;
-    float lfo  = sinf(r->dat_mod_phase * 2.0f * M_PI);
-    int   mod_a_off = (int)(lfo * 8.0f);          /* ±8 sample mod */
-    int   mod_b_off = (int)(-lfo * 8.0f);
-
-    /* === Tank A === */
-    float ta_in = x + r->dat_cross_b * decay;     /* cross-feedback from tank B */
-    /* modulated allpass */
-    {
-        int idx = r->dat_ta_mod_ap_idx;
-        int rd  = idx - (DAT_TA_MOD_AP_LEN + mod_a_off);
-        rd = ((rd % 1024) + 1024) % 1024;
-        float d = r->dat_ta_mod_ap[rd];
-        float y = -ta_mod_g * ta_in + d;
-        r->dat_ta_mod_ap[idx] = ta_in + ta_mod_g * y + DENORM_EPS;
-        r->dat_ta_mod_ap_idx  = (idx + 1) & 1023;
-        ta_in = y;
-    }
-    /* delay 1 */
-    r->dat_ta_delay1[r->dat_ta_delay1_idx] = ta_in + DENORM_EPS;
-    int ta_d1_rd = r->dat_ta_delay1_idx - DAT_TA_DELAY1_LEN;
-    if (ta_d1_rd < 0) ta_d1_rd += 8192;
-    float ta_d1 = r->dat_ta_delay1[ta_d1_rd];
-    r->dat_ta_delay1_idx = (r->dat_ta_delay1_idx + 1) & 8191;
-    /* damping LPF (one-pole) */
-    r->dat_ta_lpf += damp * (ta_d1 - r->dat_ta_lpf) + DENORM_EPS;
-    float ta_post_lpf = r->dat_ta_lpf;
-    /* static allpass */
-    float ta_post_ap;
-    {
-        int idx = r->dat_ta_static_ap_idx;
-        int rd  = idx - DAT_TA_STATIC_AP_LEN;
-        if (rd < 0) rd += 3072;
-        float d = r->dat_ta_static_ap[rd];
-        float y = -ta_static_g * ta_post_lpf + d;
-        r->dat_ta_static_ap[idx] = ta_post_lpf + ta_static_g * y + DENORM_EPS;
-        r->dat_ta_static_ap_idx  = (idx + 1) % 3072;
-        ta_post_ap = y;
-    }
-    /* delay 2 → cross-feedback to tank B */
-    r->dat_ta_delay2[r->dat_ta_delay2_idx] = ta_post_ap + DENORM_EPS;
-    int ta_d2_rd = r->dat_ta_delay2_idx - DAT_TA_DELAY2_LEN;
-    if (ta_d2_rd < 0) ta_d2_rd += 8192;
-    r->dat_cross_a = r->dat_ta_delay2[ta_d2_rd];
-    r->dat_ta_delay2_idx = (r->dat_ta_delay2_idx + 1) & 8191;
-
-    /* === Tank B === */
-    float tb_in = x + r->dat_cross_a * decay;     /* cross-feedback from tank A */
-    {
-        int idx = r->dat_tb_mod_ap_idx;
-        int rd  = idx - (DAT_TB_MOD_AP_LEN + mod_b_off);
-        rd = ((rd % 2048) + 2048) % 2048;
-        float d = r->dat_tb_mod_ap[rd];
-        float y = -tb_mod_g * tb_in + d;
-        r->dat_tb_mod_ap[idx] = tb_in + tb_mod_g * y + DENORM_EPS;
-        r->dat_tb_mod_ap_idx  = (idx + 1) & 2047;
-        tb_in = y;
-    }
-    r->dat_tb_delay1[r->dat_tb_delay1_idx] = tb_in + DENORM_EPS;
-    int tb_d1_rd = r->dat_tb_delay1_idx - DAT_TB_DELAY1_LEN;
-    if (tb_d1_rd < 0) tb_d1_rd += 8192;
-    float tb_d1 = r->dat_tb_delay1[tb_d1_rd];
-    r->dat_tb_delay1_idx = (r->dat_tb_delay1_idx + 1) & 8191;
-    r->dat_tb_lpf += damp * (tb_d1 - r->dat_tb_lpf) + DENORM_EPS;
-    float tb_post_lpf = r->dat_tb_lpf;
-    float tb_post_ap;
-    {
-        int idx = r->dat_tb_static_ap_idx;
-        int rd  = idx - DAT_TB_STATIC_AP_LEN;
-        if (rd < 0) rd += 4096;
-        float d = r->dat_tb_static_ap[rd];
-        float y = -tb_static_g * tb_post_lpf + d;
-        r->dat_tb_static_ap[idx] = tb_post_lpf + tb_static_g * y + DENORM_EPS;
-        r->dat_tb_static_ap_idx  = (idx + 1) & 4095;
-        tb_post_ap = y;
-    }
-    r->dat_tb_delay2[r->dat_tb_delay2_idx] = tb_post_ap + DENORM_EPS;
-    int tb_d2_rd = r->dat_tb_delay2_idx - DAT_TB_DELAY2_LEN;
-    if (tb_d2_rd < 0) tb_d2_rd += 8192;
-    r->dat_cross_b = r->dat_tb_delay2[tb_d2_rd];
-    r->dat_tb_delay2_idx = (r->dat_tb_delay2_idx + 1) & 8191;
-
-    /* === Output: Dattorro's published multi-tap weighted sum (44.1k-scaled) ===
-     *   y_l = a[394] + a[4401] - b[2831] + c[2954] - d[2945] - e[277] - f[1578]
-     *   y_r = (mirror)
-     * Where a..f are tank delays/allpasses. Tap weights are all 0.6.           */
-    int   tA_d1_idx = r->dat_ta_delay1_idx;
-    int   tA_d2_idx = r->dat_ta_delay2_idx;
-    int   tB_d1_idx = r->dat_tb_delay1_idx;
-    int   tB_d2_idx = r->dat_tb_delay2_idx;
-    int   tA_ap_idx = r->dat_ta_static_ap_idx;
-    int   tB_ap_idx = r->dat_tb_static_ap_idx;
-
-    #define TAP_TA_DELAY1(o) ({ int i = tA_d1_idx - (o); if (i<0) i += 8192; r->dat_ta_delay1[i]; })
-    #define TAP_TA_DELAY2(o) ({ int i = tA_d2_idx - (o); if (i<0) i += 8192; r->dat_ta_delay2[i]; })
-    #define TAP_TB_DELAY1(o) ({ int i = tB_d1_idx - (o); if (i<0) i += 8192; r->dat_tb_delay1[i]; })
-    #define TAP_TB_DELAY2(o) ({ int i = tB_d2_idx - (o); if (i<0) i += 8192; r->dat_tb_delay2[i]; })
-    #define TAP_TA_STATIC(o) ({ int i = tA_ap_idx - (o); if (i<0) i += 3072; r->dat_ta_static_ap[i]; })
-    #define TAP_TB_STATIC(o) ({ int i = tB_ap_idx - (o); if (i<0) i += 4096; r->dat_tb_static_ap[i]; })
-
-    float yL =  TAP_TA_DELAY1(394)  + TAP_TA_DELAY1(4401)
-              - TAP_TA_STATIC(2831) + TAP_TA_DELAY2(2954)
-              - TAP_TB_DELAY1(2945) - TAP_TB_STATIC(277)
-              - TAP_TB_DELAY2(1578);
-    float yR =  TAP_TB_DELAY1(522)  + TAP_TB_DELAY1(5368)
-              - TAP_TB_STATIC(1817) + TAP_TB_DELAY2(3956)
-              - TAP_TA_DELAY1(3124) - TAP_TA_STATIC(496)
-              - TAP_TA_DELAY2(179);
-
-    #undef TAP_TA_DELAY1
-    #undef TAP_TA_DELAY2
-    #undef TAP_TB_DELAY1
-    #undef TAP_TB_DELAY2
-    #undef TAP_TA_STATIC
-    #undef TAP_TB_STATIC
-
-    *out_l = yL * 0.45f;   /* dropped from 0.6 — Dattorro tap sum is naturally
-                            * dense; lower scaling keeps the wet from
-                            * overwhelming the dry at moderate reverb_mix     */
-    *out_r = yR * 0.45f;
-}
-
-/* ── 1: SPRING (AKG BX20) ───────────────────────────────────────────────────
- * Cascaded short Schroeder allpasses produce the dispersive chirp characteristic
- * of torsion-spring wave propagation (Smith/Pakarinen, Parker). The cascade
- * output then feeds the comb bank for the diffuse late tail. The result is a
- * brighter, "rattlier" impulse with the recognizable spring attack — but
- * smoother than a classic Hammond-style longitudinal spring (BX20 was prized
- * for its dense, plate-like late tail despite the spring front-end). */
-static float reverb_process_spring(reverb_state_t *r, float in,
-                                   float decay_norm, float tone_norm) {
-    /* Allpass coefficient pushed to 0.75 (Parker 2011 recommendation for
-     * BX20-class tanks): produces sharper dispersive chirp slope so high
-     * frequencies clearly arrive before low ones — the recognizable spring
-     * "boing" attack. Combined with the longer 30-200 sample dispersion
-     * delays, this gives a much more authentic torsion-spring character
-     * than the previous short-allpass cascade.                                 */
-    const float disp_g = 0.75f;
-
-    /* Run the cascade (chirp generator) */
-    float x = in;
-    for (int i = 0; i < REV_DISP_COUNT; i++) {
-        x = disp_ap_process(r, i, x, disp_g);
-    }
-
-    /* Spring decay range — slightly tighter than plate (motional feedback damping) */
-    float fb_gain = 0.62f + decay_norm * 0.28f;
-    /* Spring is naturally brighter — push damp range toward less attenuation */
-    float damp    = 0.08f + tone_norm * 0.35f;
-
-    return reverb_tail(r, x, fb_gain, damp);
-}
-
-/* ── 2: CHAMBER (Live Echo Room) ────────────────────────────────────────────
- * Tapped early reflection delay line provides the discrete first-order
- * reflections (speaker → walls → mic at multiple distances). The tail bus then
- * feeds the comb bank for the diffuse late field. The combination gives the
- * "3D" feel that distinguishes a real chamber from electromechanical reverbs. */
-static float reverb_process_chamber(reverb_state_t *r, float in,
-                                    float decay_norm, float tone_norm) {
-    /* Write input to ER delay buffer */
-    r->er_buf[r->er_idx] = in;
-    /* Sum the early reflection taps */
-    float er_sum = 0.0f;
-    for (int t = 0; t < REV_ER_TAPS; t++) {
-        int read_idx = r->er_idx - ER_TAP_SAMPLES[t];
-        while (read_idx < 0) read_idx += REV_ER_BUFLEN;
-        er_sum += r->er_buf[read_idx] * ER_TAP_GAINS[t];
-    }
-    /* Advance er_idx */
-    r->er_idx++;
-    if (r->er_idx >= REV_ER_BUFLEN) r->er_idx = 0;
-    /* Normalize ER sum */
-    er_sum *= 0.35f;  /* scale so summed taps don't dwarf the diffuse tail */
-
-    /* Chamber tail — longer decay, brighter (hard reflective walls) */
-    float fb_gain = 0.70f + decay_norm * 0.25f;
-    float damp    = 0.04f + tone_norm * 0.30f;
-    /* Mix the input direct + ER taps as the tail input */
-    float tail_in = in * 0.4f + er_sum;
-    float tail = reverb_tail(r, tail_in, fb_gain, damp);
-
-    /* Output = ER + tail. Both contribute to the spatial sense. */
-    return er_sum + tail;
-}
-
-/* Dispatcher — selects the modeled topology per reverb_type. Output is stereo:
- * Plate (Dattorro) is natively stereo. Spring and Chamber are mono internally;
- * we duplicate to both channels so the rest of the chain stays uniform.        */
-static void reverb_process(reverb_state_t *r, int reverb_type, float in,
-                           float decay_norm, float tone_norm,
-                           float *out_l, float *out_r) {
-    if (reverb_type == 1) {
-        float m = reverb_process_spring(r, in, decay_norm, tone_norm);
-        *out_l = m; *out_r = m;
-        return;
-    }
-    if (reverb_type == 2) {
-        float m = reverb_process_chamber(r, in, decay_norm, tone_norm);
-        *out_l = m; *out_r = m;
-        return;
-    }
-    reverb_process_plate_stereo(r, in, decay_norm, tone_norm, out_l, out_r);
+    float g0 = v->gain, g1 = v->type == type && mix >= 0.0005f ? 1.0f : 0.0f; v->gain = g1;
+    for (int i = 0; i < n; i++) in[i] = 0.5f * (l[i] + r[i]);
+    if (v->type == 0)      { kd_plate_set(&v->m.plate, decay, tone, fresh);     kd_plate_process(&v->m.plate, in, wl, wr, n); }
+    else if (v->type == 1) { kd_bx20_set(&v->m.bx20, decay, tone, fresh);       kd_bx20_process(&v->m.bx20, in, wl, wr, n); }
+    else                   { kd_chamber_set(&v->m.chamber, decay, tone, fresh); kd_chamber_process(&v->m.chamber, in, wl, wr, n); }
+    for (int i = 0; i < n; i++) { float g = mix * (g0 + (g1 - g0) * (float)i / (float)n); l[i] = l[i] * (1.0f - mix) + wl[i] * g; r[i] = r[i] * (1.0f - mix) + wr[i] * g; }
 }
 
 /* ──────────────────────────────────────────────────────────────────────────────
@@ -1405,7 +898,6 @@ static void set_param(void *instance, const char *key, const char *val) {
     if (strcmp(key, "delay_type")   == 0) { inst->delay_type     = parse_enum(val, DELAY_TYPE_OPTS, 3); return; }
     if (strcmp(key, "reverb_type")  == 0) {
         int t = parse_enum(val, REVERB_TYPE_OPTS, 3);
-        if (t != inst->reverb_type) reverb_init(&inst->reverb);   /* or the new type replays what it last held */
         inst->reverb_type = t;
         return;
     }
@@ -1951,26 +1443,15 @@ static void render_1969(void *instance, int16_t *out_lr, int frames) {
     kd_emt156_process(&inst->comp, left, right, frames);
     echo_process(&inst->echo, inst->mopt, inst->delay_type, echo_time, inst->delay_sync, inst->delay_fb_s, inst->delay_mix_s, left, right, frames);
 
+    reverb_process(&inst->reverb, inst->reverb_type, inst->reverb_decay_s, inst->reverb_tone_s, inst->reverb_mix_s, left, right, frames);
+
     for (int i = 0; i < frames; i++) {
-        float post_dly_l = left[i], post_dly_r = right[i];
-
-        /* === Reverb (insert: linear dry/wet crossfade) ===                    */
-        float rev_in = (post_dly_l + post_dly_r) * 0.5f;
-        float rev_l = 0.0f, rev_r = 0.0f;
-        reverb_process(&inst->reverb, inst->reverb_type, rev_in,
-                       inst->reverb_decay_s, inst->reverb_tone_s, &rev_l, &rev_r);
-        float rev_dry = 1.0f - inst->reverb_mix_s;
-        float l = post_dly_l * rev_dry + rev_l * inst->reverb_mix_s;
-        float r = post_dly_r * rev_dry + rev_r * inst->reverb_mix_s;
-
-        /* === Master volume === */
-        l *= inst->master_vol_s;
-        r *= inst->master_vol_s;
+        float l = left[i] * inst->master_vol_s, r = right[i] * inst->master_vol_s;
 
         /* === Limiter (gentle soft-clip) === */
         if (inst->limiter_on) {
-            l = fast_tanh(l * 0.9f);
-            r = fast_tanh(r * 0.9f);
+            l = fast_tanh(clampf(l * 0.9f, -3.0f, 3.0f));      /* the curve reaches 1.0 with a flat top at 3 */
+            r = fast_tanh(clampf(r * 0.9f, -3.0f, 3.0f));
         }
 
         /* Final clamp + int16 output */
@@ -1982,11 +1463,9 @@ static void render_1969(void *instance, int16_t *out_lr, int frames) {
 }
 
 /* Empties the 1969 engine a piece at a time after a switch: position in, next position out, -1 when done */
-static int engine_wash(kd_inst_t *inst, int pos, int bytes) {
-    int nr = (int)sizeof inst->reverb;                        /* the echo needs none: its init makes the old tape unheard */
-    if (pos < nr) { int n = nr - pos < bytes ? nr - pos : bytes; memset((char *)&inst->reverb + pos, 0, n); return pos + n; }
-    echo_init(&inst->echo); reverb_init(&inst->reverb); attitude_init(&inst->attitude); kd_emt156_init(&inst->comp, SAMPLE_RATE);
-    kd_drums_silence(&inst->drums);
+static int engine_wash(kd_inst_t *inst, int pos, int bytes) {         /* echoes and reverbs start empty by themselves */
+    (void)pos; (void)bytes;
+    echo_init(&inst->echo); reverb_init(&inst->reverb); attitude_init(&inst->attitude); kd_emt156_init(&inst->comp, SAMPLE_RATE); kd_drums_silence(&inst->drums);
     return -1;
 }
 
