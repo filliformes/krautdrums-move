@@ -310,16 +310,8 @@ static inline float ladder_process(ladder_t *l, float in, float g, float k) {
     return l->z[3];
 }
 
-/* ──────────────────────────────────────────────────────────────────────────────
- * Voice — bridged-T resonator simulation
- *
- * Voice indices (panel order, left to right):
- *   0=Bass-drum  1=Conga      2=Tom1     3=Tom2      4=Claves
- *   5=Snare      6=ShortCym   7=LongCym  8=CowBell
- *   9=Bass2     10=Tom3      11=Conga2  12=Claves2
- *  13=Snare2   14=MidCym    15=CowBell2
- * ────────────────────────────────────────────────────────────────────────────── */
-
+/* Drums: the 1969 circuit itself (kd_drummer1.h). The eight level groups are its eight knobs. */
+#include "kd_drummer1.h"
 #define VOICE_GROUP_BASS    0
 #define VOICE_GROUP_CONGA   1
 #define VOICE_GROUP_TOM1    2
@@ -329,86 +321,6 @@ static inline float ladder_process(ladder_t *l, float in, float g, float k) {
 #define VOICE_GROUP_COWBELL 6
 #define VOICE_GROUP_CYMBALS 7
 #define NUM_GROUPS          8
-
-typedef struct {
-    const char *name;
-    float       f0_a;          /* Hz — primary resonator */
-    float       Q_a;
-    float       f0_b;          /* Hz — secondary, 0 if unused */
-    float       Q_b;
-    float       res_mix;       /* mix b vs a (0..1, only when f0_b > 0) */
-    float       decay_ms;      /* envelope AD decay */
-    int         group;         /* VOICE_GROUP_* index for level control */
-    float       fm_amount;     /* Plaits-style attack-FM depth (0=no chirp, 0.4=strong kick chirp) */
-    float       drift_amt;     /* diode-starve pitch drift coefficient (0=none, 0.06=strong) */
-} voice_def_t;
-
-/* Per-voice FM/drift values — calibrated for the actual 1969 Drummer One,
- * NOT for TR-808-style "thump-chirp" kicks.
- *
- * The Drummer One has NO explicit pitch-envelope circuit (unlike the 808's
- * Q3 retrigger). Each voice is just a bridged-T resonator with a diode in
- * the feedback path. The diode produces TWO related effects from the same
- * physics:
- *   - A tiny natural upward chirp at attack (fm_amount, ≤0.08)
- *   - A larger downward decay drift (drift_amt, scales with envelope)
- * Both come from forward-voltage-drop with current. Setting fm_amount any
- * larger than this turns the kicks into 808-thumps that the real machine
- * doesn't have — drives the "Krautrock" toward "post-disco" character.
- *
- * Reference recordings: Cluster *Zuckerzeit*, *Sowiesoso*; Harmonia *Deluxe*;
- * Roedelius solo work. Listen for kicks that *thud* without chirping. */
-static const voice_def_t VOICES[NUM_VOICES] = {
-    /* name             f0_a     Q_a    f0_b     Q_b   mix   ms     group              fm    drift */
-    {"Bass-drum",      71.6f,   8.0f,    0.0f,   0.0f, 0.0f,  250.0f, VOICE_GROUP_BASS,    0.06f, 0.060f},
-    {"Conga",         102.8f,  12.0f,    0.0f,   0.0f, 0.0f,  200.0f, VOICE_GROUP_CONGA,   0.02f, 0.040f},
-    {"Tom 1",         228.3f,  10.0f,    0.0f,   0.0f, 0.0f,  250.0f, VOICE_GROUP_TOM1,    0.05f, 0.050f},
-    {"Tom 2",         350.0f,  10.0f,    0.0f,   0.0f, 0.0f,  260.0f, VOICE_GROUP_TOM2,    0.05f, 0.050f},
-    {"Claves",       2210.5f,  25.0f,    0.0f,   0.0f, 0.0f,   30.0f, VOICE_GROUP_CLAVES,  0.02f, 0.005f},
-    {"Snare",         192.9f,   6.0f,  310.0f,   8.0f, 0.4f,  220.0f, VOICE_GROUP_SNARE,   0.05f, 0.030f},
-    {"Short cym",    4074.3f,  30.0f, 5400.0f,  25.0f, 0.4f,   90.0f, VOICE_GROUP_CYMBALS, 0.02f, 0.005f},
-    {"Long cym",     3461.4f,  35.0f, 4900.0f,  30.0f, 0.4f, 1200.0f, VOICE_GROUP_CYMBALS, 0.02f, 0.005f},
-    {"Cow Bell",      536.1f,  18.0f,  800.0f,  18.0f, 0.4f,  350.0f, VOICE_GROUP_COWBELL, 0.02f, 0.020f},
-    /* 7 hand-tuned variations */
-    {"Bass 2",         60.0f,   6.0f,    0.0f,   0.0f, 0.0f,  180.0f, VOICE_GROUP_BASS,    0.08f, 0.070f},
-    {"Tom 3",         723.4f,  11.0f,    0.0f,   0.0f, 0.0f,  220.0f, VOICE_GROUP_TOM2,    0.05f, 0.050f},
-    {"Conga 2",       150.0f,  14.0f,    0.0f,   0.0f, 0.0f,  180.0f, VOICE_GROUP_CONGA,   0.02f, 0.040f},
-    {"Claves 2",     2800.0f,  28.0f,    0.0f,   0.0f, 0.0f,   25.0f, VOICE_GROUP_CLAVES,  0.02f, 0.005f},
-    {"Snare 2",       220.0f,   7.0f,  360.0f,   9.0f, 0.4f,  200.0f, VOICE_GROUP_SNARE,   0.05f, 0.030f},
-    {"Mid cym",      3700.0f,  32.0f, 5100.0f,  28.0f, 0.4f,  500.0f, VOICE_GROUP_CYMBALS, 0.02f, 0.005f},
-    {"Cow Bell 2",    640.0f,  18.0f,  880.0f,  18.0f, 0.4f,  320.0f, VOICE_GROUP_COWBELL, 0.02f, 0.020f},
-};
-
-/* Plaits-style shaped trigger pulse durations (in samples @ 44.1kHz):
- *   1ms diode-clipped trigger pulse + 6ms FM pulse (raises pitch on attack).
- * These mirror the values in Émilie Gillet's Plaits 808 BD model. */
-#define TRIG_PULSE_SAMPLES   44       /* ~1 ms diode-clipped trigger */
-#define TRIG_FM_SAMPLES      264      /* ~6 ms FM pulse */
-#define TRIG_RETRIG_SAMPLES  2205     /* ~50 ms retrig hold */
-
-typedef struct {
-    biquad_t res_a;
-    biquad_t res_b;          /* used only if VOICES[idx].f0_b > 0 */
-    float    env;             /* current envelope value 0..1 */
-    int      env_active;
-    float    decay_coef;     /* per-sample decay multiplier (computed from decay_ms × all_decay) */
-    float    velocity;        /* last trigger velocity 0..1 */
-
-    /* Per-trigger frequencies AFTER Gaussian jitter (used for diode-starve drift each block) */
-    float    f0_a_trig;
-    float    f0_b_trig;
-
-    /* Plaits-style shaped trigger pulse state (replaces the old single-sample impulse) */
-    int      pulse_remaining;       /* samples left of the 1 ms hard pulse */
-    int      fm_pulse_remaining;     /* samples left of the 6 ms FM pulse */
-    float    pulse_height;           /* peak value of the trigger pulse (set from velocity) */
-    float    pulse_value;            /* current decayed pulse value */
-    float    pulse_lp;               /* one-pole LPF state for diode shaping */
-    float    fm_pulse_lp;            /* one-pole LPF on the FM pulse (smooths chirp edge) */
-    int      chirp_n;                /* samples left of the attack pitch lift */
-    float    retrig_pulse;           /* slow undershoot post-FM pulse — adds retrigger character */
-    float    exc_gain;               /* All Decay Q multiplier at the trigger: keeps the peak level (BPF gain ~ 1/Q) */
-} voice_state_t;
 
 /* ──────────────────────────────────────────────────────────────────────────────
  * Pad MIDI mapping (Move Drum Kit template)
@@ -994,7 +906,8 @@ typedef struct {
 
 typedef struct {
     /* === voices === */
-    voice_state_t voices[NUM_VOICES];
+    kd_drums_t    drums;
+    int           tune_next;              /* voices are retuned a few per block while All Decay moves */
 
     /* === sequencer ===
      * rhythm_slots: 8 independent "rhythm channels", each holding either -1
@@ -1071,97 +984,15 @@ typedef struct {
  * Voice helpers
  * ────────────────────────────────────────────────────────────────────────────── */
 
-static float compute_decay_coef(float decay_ms, float all_decay_norm) {
-    /* all_decay_norm 0..1 maps to 1.0×..4.0× multiplier */
-    float mult = 1.0f + all_decay_norm * 3.0f;
-    float dt   = decay_ms * 0.001f * mult;
-    if (dt < 0.001f) dt = 0.001f;
-    return expf(-1.0f / (dt * SAMPLE_RATE));
-}
-
-static void voice_retune(kd_inst_t *inst, int i) {
-    const voice_def_t *def = &VOICES[i];
-    voice_state_t *v = &inst->voices[i];
-
-    /* Three-layer analog drift model:
-     *   1. Slow continuous baseline (±3 cents @ ~0.1 Hz) — the whole machine
-     *      drifts on a slow random walk, like tape transport speed wander.
-     *   2. Per-trigger Gaussian jitter (±25¢ at 100% drift) — sum-of-3-uniforms
-     *      gives a Gaussian-shaped distribution: most hits cluster near nominal,
-     *      occasional outliers feel like real component instability.
-     *   3. Independent jitter per resonator — multi-resonator voices (snare,
-     *      cymbal, cowbell) have res_a and res_b drift separately, modeling
-     *      independently-aged 1969 ceramic capacitors. The slight inharmonicity
-     *      this creates breathes life into otherwise static sounds. */
-    float baseline = inst->drift_slow_value * 3.0f;  /* ±3 ¢ baseline */
-    float jitter_a = inst->drift_amount * 25.0f * rand_gaussian();
-    float jitter_b = inst->drift_amount * 25.0f * rand_gaussian();  /* independent */
-    float drift_a_mult = powf(2.0f, (baseline + jitter_a) / 1200.0f);
-    float drift_b_mult = powf(2.0f, (baseline + jitter_b) / 1200.0f);
-
-    /* Store the post-jitter trigger frequencies — the per-block diode-starve
-     * drift in render_block reads these to compute the *current* tuning. */
-    v->f0_a_trig = def->f0_a * drift_a_mult;
-    v->f0_b_trig = (def->f0_b > 0.0f) ? def->f0_b * drift_b_mult : 0.0f;
-
-    /* Same Q as the per-block update, so a hit placed inside a block (sequencer) and a hit
-     * at a block start (pad) ring the same way. */
-    v->exc_gain = 1.0f + inst->all_decay_s * 15.0f;
-    biquad_set_bpf(&v->res_a, v->f0_a_trig, def->Q_a * v->exc_gain, SAMPLE_RATE);
-    if (def->f0_b > 0.0f) {
-        biquad_set_bpf(&v->res_b, v->f0_b_trig, def->Q_b * v->exc_gain, SAMPLE_RATE);
-    }
-
-    v->decay_coef = compute_decay_coef(def->decay_ms, inst->all_decay_s);
-}
-
-/* Plaits-style shaped trigger pulse, replacing the previous one-sample impulse.
- * Émilie Gillet's 808-BD model uses:
- *   1. A 1ms hard pulse, asymmetrically diode-clipped, that falls into a fast
- *      RC decay → this excites the resonator with realistic edge content.
- *   2. A separate 6ms FM pulse that briefly lifts the resonator's centre
- *      frequency at attack — this is the "chirp" that makes a kick feel like
- *      a kick (not a static test tone). Per-voice amount in voice_def_t.
- *   3. A short undershoot post-FM pulse that mimics the diode "retrigger"
- *      behaviour of the bridged-T circuit's RC discharge.
- * See pichenettes/eurorack/plaits/dsp/drums/analog_bass_drum.h for the canonical
- * implementation. The asymmetric diode + self-FM gives the diode-starve
- * frequency drift Vincent's design spec calls for, naturally.                   */
-static inline float voice_diode(float x) {
-    if (x >= 0.0f) return x;
-    x *= 2.0f;
-    return 0.7f * x / (1.0f + fabsf(x));
-}
+static float all_decay_times(float knob) { return 1.0f + knob * 15.0f; }     /* 1 to 16 times the factory ring */
 
 static void voice_trigger(kd_inst_t *inst, int i, float velocity) {
     if (i < 0 || i >= NUM_VOICES) return;
-    voice_state_t *v = &inst->voices[i];
-
-    voice_retune(inst, i);
-
-    /* Add the new hit to what still rings: env jumps back to 1, so scale the states by the old env.
-     * (Clearing them cut the ringing drum to zero: a click.) */
-    float keep = v->env_active ? v->env : 0.0f;
-    v->res_a.z1 *= keep; v->res_a.z2 *= keep;
-    v->res_b.z1 *= keep; v->res_b.z2 *= keep;
-
-    v->velocity    = clampf(velocity, 0.0f, 1.0f);
-    v->env         = 1.0f;
-    v->env_active  = 1;
-
-    /* Set up Plaits-style shaped trigger:
-     *   pulse_height scales with velocity (3..10 like Plaits' kPulseHeight),
-     *   pulse_remaining = 44 samples (1 ms) of hard pulse, then RC decay,
-     *   fm_pulse_remaining = 264 samples (6 ms) of attack-FM that adds
-     *   ~fm_amount × 1.7 of upward pitch lift via render_block.                */
-    v->pulse_height       = 3.0f + 7.0f * v->velocity;
-    v->pulse_value        = 0.0f;
-    v->pulse_lp           = 0.0f;
-    v->fm_pulse_lp        = 0.0f;
-    v->retrig_pulse       = 0.0f;
-    v->pulse_remaining    = TRIG_PULSE_SAMPLES;
-    v->fm_pulse_remaining = TRIG_FM_SAMPLES;
-    v->chirp_n            = TRIG_FM_SAMPLES + 72;
+    /* Drift, two layers: the whole machine wanders by 3 cents, and every hit finds the capacitors
+     * a little elsewhere (up to 14 cents rms at 100 %). Both move all capacitors of the voice. */
+    float cents = inst->drift_slow_value * 3.0f + inst->drift_amount * 25.0f * rand_gaussian();
+    kd_drums_tune(&inst->drums, i, exp2f(cents / 1200.0f), all_decay_times(inst->all_decay_s));
+    kd_drums_trigger(&inst->drums, i, clampf(velocity, 0.0f, 1.0f));
 }
 
 /* ──────────────────────────────────────────────────────────────────────────────
@@ -2051,14 +1882,8 @@ static void *create_instance(const char *module_dir, const char *json_defaults) 
     inst->master_vol_s    = inst->master_vol;
     inst->density_s       = inst->density;
 
-    /* Compute initial coefficients for each voice */
-    for (int i = 0; i < NUM_VOICES; i++) {
-        biquad_set_bpf(&inst->voices[i].res_a, VOICES[i].f0_a, VOICES[i].Q_a, SAMPLE_RATE);
-        if (VOICES[i].f0_b > 0.0f) {
-            biquad_set_bpf(&inst->voices[i].res_b, VOICES[i].f0_b, VOICES[i].Q_b, SAMPLE_RATE);
-        }
-        inst->voices[i].decay_coef = compute_decay_coef(VOICES[i].decay_ms, inst->all_decay);
-    }
+    kd_drums_init(&inst->drums, SAMPLE_RATE);
+    kd_drums_levels(&inst->drums, inst->level, 1);
 
     /* Init FX + Attitude + Compressor */
     delay_init(&inst->delay);
@@ -2240,9 +2065,6 @@ static void set_param(void *instance, const char *key, const char *val) {
     if (strcmp(key, "bus_comp")     == 0) { inst->bus_comp        = clampf((float)atof(val), 0, 1); return; }
     if (strcmp(key, "all_decay")    == 0) {
         inst->all_decay = clampf((float)atof(val), 0, 1);
-        /* render_block re-computes each active voice's decay_coef per-block
-         * from the smoothed all_decay_s, so the knob audibly affects voices
-         * that are already ringing — no need to recompute synchronously here. */
         return;
     }
 
@@ -2331,9 +2153,6 @@ static void set_param(void *instance, const char *key, const char *val) {
             inst->delay_type   = (delay_type_i  < 0 || delay_type_i  > 2) ? 0 : delay_type_i;
             inst->reverb_type  = (reverb_type_i < 0 || reverb_type_i > 2) ? 0 : reverb_type_i;
             update_clock_inc(inst);
-            for (int i = 0; i < NUM_VOICES; i++) {
-                inst->voices[i].decay_coef = compute_decay_coef(VOICES[i].decay_ms, inst->all_decay);
-            }
             if (n >= 33) {
                 if (delay_sync_i < 0 || delay_sync_i > 1) delay_sync_i = 0;
                 inst->delay_sync = delay_sync_i;
@@ -2730,10 +2549,10 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
     inst->master_vol_s    += SMOOTH * (inst->master_vol        - inst->master_vol_s);
     inst->density_s       += SMOOTH * (inst->density           - inst->density_s);
 
-    /* Pre-compute group level lookup for voice mixing — uses smoothed values */
-    float voice_level[NUM_VOICES];
-    for (int i = 0; i < NUM_VOICES; i++) {
-        voice_level[i] = inst->level_s[VOICES[i].group];
+    kd_drums_levels(&inst->drums, inst->level_s, 0);
+    for (int k = 0; k < 3; k++) {                             /* All Decay moves the trim pots of the drums that sound: three a block at most */
+        int i = inst->tune_next = (inst->tune_next + 1) % NUM_VOICES; kd_dvoice_t *v = &inst->drums.v[i];
+        if (v->run) kd_drums_tune(&inst->drums, i, KD_VOICES[i].size / v->size_now, all_decay_times(inst->all_decay_s));
     }
 
     /* Pre-compute delay parameters. When delay_sync == 1, the Delay Time knob
@@ -2870,150 +2689,22 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
     float phaser_coef_r = (1.0f - gph_r) / (1.0f + gph_r);
     float phaser_wet = pa;
 
-    /* Per-block voice update: diode-starve drift + AllDecay-scaled Q.
-     *
-     * AllDecay = "drone/wash" — extends the audible decay by raising the
-     * resonator Q. Decay time τ = Q/(π·f₀), so Q×16 → audible ring × 16.
-     * For a bass drum at f₀=72 Hz: τ goes from 35 ms (Q=8) to 567 ms
-     * (Q=128) → 60 dB decay extends from ~244 ms to ~3.9 sec. Cymbals at
-     * Q=560 ring ~350 ms instead of ~22 ms. The intentional side effect is
-     * that very high Q narrows the BPF bandwidth → drum hits soften into
-     * pitched "pings", exactly the *drone/wash texture* in CLAUDE.md.
-     *
-     * The decay_coef recompute (envelope rate) is also smoothed via
-     * all_decay_s so the envelope auto-extends in lock-step with Q.            */
-    float Q_mult = 1.0f + inst->all_decay_s * 15.0f;   /* 1× to 16× */
-    for (int vi = 0; vi < NUM_VOICES; vi++) {
-        voice_state_t *v = &inst->voices[vi];
-        if (!v->env_active) continue;
-        v->decay_coef = compute_decay_coef(VOICES[vi].decay_ms, inst->all_decay_s);
-        float drift = 1.0f - VOICES[vi].drift_amt * (1.0f - v->env);
-        drift *= 1.0f + v->fm_pulse_lp * 1.7f * VOICES[vi].fm_amount;   /* attack pitch lift */
-        biquad_set_bpf(&v->res_a, v->f0_a_trig * drift, VOICES[vi].Q_a * Q_mult, SAMPLE_RATE);
-        if (v->f0_b_trig > 0.0f) {
-            biquad_set_bpf(&v->res_b, v->f0_b_trig * drift, VOICES[vi].Q_b * Q_mult, SAMPLE_RATE);
-        }
-    }
-
-    /* Pulse RC tail — kept short. Adding to all_decay here doesn't help the
-     * BPF (the slow decaying pulse_value is mostly DC, which the BPF blocks);
-     * the audible-decay extension comes from the Q scaling above.              */
-    const float kPulseDecayCoef = 0.889f;   /* 1 - 1/9, ~0.2 ms RC tail */
-
+    /* === Sequencer and drums: the block is cut where a step falls === */
+    float drums[BLOCK_SIZE]; int done = 0;
+    if (frames > BLOCK_SIZE) frames = BLOCK_SIZE;
     for (int i = 0; i < frames; i++) {
-        /* === Sequencer clock === */
-        if (!inst->sync_to_host) {
-            inst->clock_phase += inst->clock_inc;
-        }
+        if (!inst->sync_to_host) inst->clock_phase += inst->clock_inc;
         if (inst->clock_phase >= 1.0f) {
+            if (i > done) { kd_drums_render(&inst->drums, drums + done, i - done); done = i; }
             inst->clock_phase -= 1.0f;
             inst->clock_step = (inst->clock_step + 1) % RHYTHM_CYCLE;
             sequencer_step(inst, inst->clock_step);
         }
+    }
+    kd_drums_render(&inst->drums, drums + done, frames - done);
 
-        /* === Voices ===
-         * Each active voice runs a Plaits-style shaped trigger pulse:
-         *   1. Hard pulse for ~1 ms, asymmetrically diode-clipped (more edge
-         *      content than a clean impulse — what excites a real bridged-T
-         *      circuit when its trigger transistor switches).
-         *   2. RC-decay tail for ~5 ms after the hard pulse ends.
-         *   3. A separate FM pulse running for ~6 ms that lifts the resonator
-         *      centre frequency by `fm_amount × 1.7` of itself — the chirp
-         *      that makes a kick punch and a tom thump.
-         * Combined with the per-block diode-starve drift above, the resonator
-         * gets a realistic excitation profile and pitch envelope.              */
-        float mix = 0.0f;
-        const float kPulseFilterCoef  = 1.0f / 5.0f;   /* ~0.1 ms LPF on pulse  */
-        /* kPulseDecayCoef is now dynamic (depends on all_decay_s) — computed per-block above */
-        const float kRetrigDecayCoef  = 1.0f - 1.0f / (float)TRIG_RETRIG_SAMPLES;
-
-        for (int vi = 0; vi < NUM_VOICES; vi++) {
-            voice_state_t *v = &inst->voices[vi];
-            if (!v->env_active) continue;
-
-            /* --- 1. Hard trigger pulse (1 ms) + RC tail --- */
-            float pulse;
-            if (v->pulse_remaining > 0) {
-                v->pulse_remaining--;
-                /* Pulse drops by 1.0 in the very last sample (Plaits' trick:
-                 * the falling edge becomes part of the diode-shaped excitation). */
-                pulse = (v->pulse_remaining > 0) ? v->pulse_height : v->pulse_height - 1.0f;
-                v->pulse_value = pulse;
-            } else {
-                v->pulse_value *= kPulseDecayCoef;
-                pulse = v->pulse_value;
-            }
-            /* One-pole LPF + diode shaping (Plaits Q39/Q40 emulation) */
-            v->pulse_lp += kPulseFilterCoef * (pulse - v->pulse_lp) + DENORM_EPS;
-            float exciter = voice_diode((pulse - v->pulse_lp) + pulse * 0.044f);
-
-            /* --- 2. FM pulse (6 ms) → resonator centre-frequency lift --- */
-            float fm_pulse_raw;
-            if (v->fm_pulse_remaining > 0) {
-                v->fm_pulse_remaining--;
-                fm_pulse_raw = 1.0f;
-                v->retrig_pulse = (v->fm_pulse_remaining > 0) ? 0.0f : -0.8f;
-            } else {
-                v->retrig_pulse *= kRetrigDecayCoef;
-                fm_pulse_raw = 0.0f;
-            }
-            v->fm_pulse_lp += kPulseFilterCoef * (fm_pulse_raw - v->fm_pulse_lp) + DENORM_EPS;
-
-            /* Apply attack-FM to the resonator: temporarily nudge biquad pole
-             * via a parallel feedback path. Cheapest correct approximation:
-             * scale the exciter by (1 + fm_lpf*1.7*fm_amount) — the pole's
-             * natural response to a louder excitation IS a momentary upward
-             * pitch shift in a self-oscillating resonator (Werner et al.,
-             * "Bridged-T Self-Oscillator", 2014). Combined with the slight
-             * negative retrig_pulse below, the chirp profile matches a real
-             * bridged-T's trigger response.                                    */
-            float fm = v->fm_pulse_lp * 1.7f * VOICES[vi].fm_amount;
-            /* Move the resonator itself (every 16 samples while the pulse lasts, ~8 ms) */
-            if (v->chirp_n > 0 && (v->chirp_n-- & 15) == 0) {
-                float q = 1.0f + inst->all_decay_s * 15.0f;
-                float f = (1.0f + fm) * (1.0f - VOICES[vi].drift_amt * (1.0f - v->env));
-                biquad_set_bpf(&v->res_a, v->f0_a_trig * f, VOICES[vi].Q_a * q, SAMPLE_RATE);
-                if (v->f0_b_trig > 0.0f) biquad_set_bpf(&v->res_b, v->f0_b_trig * f, VOICES[vi].Q_b * q, SAMPLE_RATE);
-            }
-            float in = exciter - v->retrig_pulse * 0.2f;
-
-            in *= v->exc_gain;
-
-            float out;
-            if (VOICES[vi].f0_b > 0.0f) {
-                float a = biquad_tick(&v->res_a, in);
-                float b = biquad_tick(&v->res_b, in);
-                out = a * (1.0f - VOICES[vi].res_mix) + b * VOICES[vi].res_mix;
-            } else {
-                out = biquad_tick(&v->res_a, in);
-            }
-
-            /* Apply envelope */
-            v->env *= v->decay_coef;
-            if (v->env < 0.0001f) {
-                v->env = 0.0f;
-                v->env_active = 0;
-                v->pulse_remaining = 0;
-                v->fm_pulse_remaining = 0;
-                biquad_reset(&v->res_a);
-                biquad_reset(&v->res_b);
-            }
-
-            /* The shaped pulse already encodes velocity in pulse_height (3..10).
-             * No extra scaling here — the cookbook BPF's intrinsic gain
-             * (b0 ≈ sin(ω0)/(2Q)) and the resonant ring-up over the 1 ms pulse
-             * give a peak response in the right ballpark. Master pre-fader
-             * gain below normalizes across voices.                              */
-            mix += out * v->env * voice_level[vi];
-        }
-
-        /* Pre-fader gain — empirical. Cookbook BPF response to a 1 ms /
-         * pulse_height=10 excitation depends strongly on f0/Q (bass-drum at
-         * Q=8/71Hz rings up only 7% of one period during the pulse → small
-         * output, while cymbals at Q=30/4kHz get 4 cycles of ring-up).
-         * ×4.0 brings single-voice transients to ~−10 dB peak; tutti (16
-         * simultaneous voices) gets soft-clipped by the master limiter.        */
-        mix *= 4.0f;
+    for (int i = 0; i < frames; i++) {
+        float mix = drums[i];
 
         /* === Stereo split — everything from here is stereo === */
         float att_l = mix;
