@@ -312,6 +312,7 @@ static inline float ladder_process(ladder_t *l, float in, float g, float k) {
 /* Drums: the 1969 circuit itself (kd_drummer1.h). The eight level groups are its eight knobs. */
 #include "kd_drummer1.h"
 #include "kd_rhythm.h"
+#include "kd_v72.h"
 #include "kd_tape.h"
 #include "kd_classic.h"
 #define VOICE_GROUP_BASS    0
@@ -590,7 +591,7 @@ static const float ER_TAP_GAINS[REV_ER_TAPS]   = {0.85f, 0.70f, 0.55f, 0.45f, 0.
 /* Forward-declared state structs for Attitude and bus compressor (functions
  * implemented further down to keep the file's high-level grouping). */
 typedef struct {                          /* mono up to the phaser: the drums are one signal */
-    float    xfmr_state;                  /* preamp transformer */
+    kd_v72_t v72;                         /* Telefunken V72: two tubes, three coils, one feedback loop */
     kd_a80_t a80;                         /* Studer A80: record EQ, tape, playback, head bump */
     biquad_t hpf, body, air;              /* EQ */
     ladder_t ladder;                      /* low-pass */
@@ -739,73 +740,15 @@ static void sequencer_step(kd_inst_t *inst, int step) {
         if ((hits >> v & 1) && rand_unipolar() <= inst->density_s) voice_trigger(inst, v, 1.0f);
 }
 
-/* ──────────────────────────────────────────────────────────────────────────────
- * Attitude — pre-FX studio-chain coloration (V72/V76 preamp + Studer A80 tape +
- * EQ + diode-ladder LPF + Phase 90 phaser)
- *
- * Signal flow:  in → V72 transformer stage → V72 tube saturation
- *                  → A80 tape saturation → A80 head-bump biquad → tape HF rolloff
- *                  → HPF → low-shelf (body) → high-shelf (air)
- *                  → diode-ladder LPF (Synthi-class) → 4-stage phaser → out
- *
- * Modeling notes (post upgrade, sources cited in code):
- *  - V72 transformer:  HP-coupled fast tanh on the 50 Hz one-pole HP residue,
- *                       blended back with the original — mimics the input
- *                       transformer's bottom-end thickening (the "iron" feel).
- *                       This is the single piece that distinguishes a real
- *                       Telefunken V72 from a generic asymmetric saturator.
- *  - V72 tube:          DC-bias asymmetric tanh — adds 2nd-harmonic correlated
- *                       to the input (the audible "tube" signature). Combined
- *                       with the transformer stage above we get the full V72.
- *  - A80 tape:          Cubic-clip soft saturation + drive-scaled HF rolloff
- *                       (18 kHz → 8 kHz with tape_amount) + peaking head-bump
- *                       at ~120 Hz (gain scales 0..+2 dB with tape_amount).
- *                       The head bump is the missing low-mid thickness that
- *                       gives "tape feel" — sourced from CHOWTapeModel's
- *                       calcHeadBumpFilter() with A80-typical values.
- *  - Diode ladder LPF:  4-stage one-pole cascade with tanh-clipped feedback
- *                       (Stilson/Smith ZDF ladder). Period-correct for
- *                       Krautrock — Faust's Wümme had a Synthi A, Tangerine
- *                       Dream used VCS3 extensively, Cluster used Moog
- *                       ladders. Replaces the previous ZDF SVF.
- *  - Phaser:            4-stage 1-pole allpass cascade. Single Amount knob
- *                       maps to BOTH rate (log 0.05 → 0.6 Hz) and depth+wet:
- *                       0–50% → slow rate growing depth, 50–100% → faster
- *                       rate + full depth. Krautrock-vibe behaviour: vibe
- *                       intensity *and* speed grow together.
- * ────────────────────────────────────────────────────────────────────────────── */
-
-/* (attitude_state_t struct moved above kd_inst_t for forward use) */
-
+/* Attitude: the studio chain in front of the effects. V72 preamp, A80 tape, EQ, filter, phaser. Each machine has its own header
+ * and its own page in docs/circuits. Mono up to the phaser. */
 static void attitude_init(attitude_state_t *a) {
     memset(a, 0, sizeof(*a));
+    kd_v72_init(&a->v72, SAMPLE_RATE);
     kd_a80_init(&a->a80, SAMPLE_RATE);
     biquad_set_hpf      (&a->hpf,    60.0f, 0.707f, SAMPLE_RATE);
     biquad_set_lowshelf (&a->body,   80.0f, 0.0f,   SAMPLE_RATE);
     biquad_set_highshelf(&a->air,  6000.0f, 0.0f,   SAMPLE_RATE);
-}
-
-/* V72/V76 input transformer stage — high-pass coupled tanh shaped through
- * a slow integrator. The HP residue is saturated to add 2nd-harmonic
- * thickening on transients while leaving steady-state bass linear.
- * This produces the bottom-end "iron" feel that distinguishes real V72s.       */
-static inline float v72_transformer(float x, float *state) {
-    float hp  = x - *state;
-    *state   += 0.005f * hp + DENORM_EPS;       /* ~35 Hz one-pole integrator */
-    /* Saturate the HP residue, then re-add the integrated bass.
-     * 0.6 mix keeps the effect subtle at default drive.                         */
-    return fast_tanh(hp * 1.2f) * 0.6f + (*state);
-}
-
-/* V72/V76 tube stage — DC-bias asymmetric tanh, pulls in 2nd-harmonic content
- * correlated with the input. The output is NOT normalized by drive — driving
- * the stage harder should make it both LOUDER and saturated, matching how a
- * real tube preamp behaves (output transformer compresses dynamics, perceived
- * loudness rises with input level).                                            */
-static inline float preamp_saturate(float x, float drive) {
-    if (drive < 1.001f) return x;                       /* bypass at knob 0% */
-    float biased = x * drive + 0.10f;
-    return fast_tanh(biased) - fast_tanh(0.10f);
 }
 
 /* 4-stage 1-pole allpass cascade — the Phase 90 / Maestro PS-1A model.
@@ -822,9 +765,9 @@ static inline float phaser_4stage(float in, float coef, float *x, float *y) {
 }
 
 /* The studio chain, a block at a time: preamp, tape, EQ, filter in mono, then the phaser opens it to left and right */
-static void attitude_process(attitude_state_t *a, float *x, float *l, float *r, int n, float preamp_pregain, float ladder_g, float ladder_k,
+static void attitude_process(attitude_state_t *a, float *x, float *l, float *r, int n, float ladder_g, float ladder_k,
                              float phaser_coef_l, float phaser_coef_r, float phaser_wet) {
-    for (int i = 0; i < n; i++) x[i] = preamp_saturate(v72_transformer(x[i], &a->xfmr_state), preamp_pregain);
+    kd_v72_process(&a->v72, x, n);
     kd_a80_process(&a->a80, x, n);
     for (int i = 0; i < n; i++) x[i] = ladder_process(&a->ladder, biquad_tick(&a->air, biquad_tick(&a->body, biquad_tick(&a->hpf, x[i]))), ladder_g, ladder_k);
     if (phaser_wet > 0.001f)
@@ -1524,6 +1467,7 @@ static void *create_instance(const char *module_dir, const char *json_defaults) 
     delay_init(&inst->delay);
     reverb_init(&inst->reverb);
     attitude_init(&inst->attitude);
+    kd_v72_set(&inst->attitude.v72, inst->preamp_drive, 1);
     kd_a80_set(&inst->attitude.a80, inst->tape_amount, 1);
     compressor_init(&inst->bus_comp_state);
 
@@ -2280,7 +2224,7 @@ static void render_1969(void *instance, int16_t *out_lr, int frames) {
     biquad_set_lowshelf (&inst->attitude.body, 80.0f,            inst->eq_body_s, SAMPLE_RATE);
     biquad_set_highshelf(&inst->attitude.air,  6000.0f,          inst->eq_air_s,  SAMPLE_RATE);
     kd_a80_set(&inst->attitude.a80, inst->tape_amount_s, 0);     /* record level: 0 to +24 dB on the tape, taken off again on playback */
-    float preamp_pregain = 1.0f + inst->preamp_drive_s * 5.0f;   /* 1x to 6x (15 dB) */
+    kd_v72_set(&inst->attitude.v72, inst->preamp_drive_s, 0);    /* input level: inside the rating at 0, +30 dB at 1, loudness held */
 
     /* Synthi-style diode-ladder LPF — per-stage coefficient + reso feedback */
     float ladder_freq = inst->filter_cutoff_s;
@@ -2330,7 +2274,7 @@ static void render_1969(void *instance, int16_t *out_lr, int frames) {
     kd_drums_render(&inst->drums, drums + done, frames - done);
 
     float left[BLOCK_SIZE], right[BLOCK_SIZE];
-    attitude_process(&inst->attitude, drums, left, right, frames, preamp_pregain, ladder_g, ladder_k, phaser_coef_l, phaser_coef_r, phaser_wet);
+    attitude_process(&inst->attitude, drums, left, right, frames, ladder_g, ladder_k, phaser_coef_l, phaser_coef_r, phaser_wet);
 
     for (int i = 0; i < frames; i++) {
         float att_l = left[i], att_r = right[i];
