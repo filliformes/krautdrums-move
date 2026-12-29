@@ -314,6 +314,7 @@ static inline float ladder_process(ladder_t *l, float in, float g, float k) {
 #include "kd_rhythm.h"
 #include "kd_v72.h"
 #include "kd_tape.h"
+#include "kd_phase90.h"
 #include "kd_emt156.h"
 #include "kd_classic.h"
 #define VOICE_GROUP_BASS    0
@@ -596,7 +597,7 @@ typedef struct {                          /* mono up to the phaser: the drums ar
     kd_a80_t a80;                         /* Studer A80: record EQ, tape, playback, head bump */
     biquad_t hpf, body, air;              /* EQ */
     ladder_t ladder;                      /* low-pass */
-    float    ap_x[4], ap_y[4], ap_x_r[4], ap_y_r[4], lfo_phase;      /* phaser: two units, left and right */
+    kd_phase90_t phaser;                  /* two MXR Phase 90, left and right */
 } attitude_state_t;
 
 
@@ -743,36 +744,18 @@ static void attitude_init(attitude_state_t *a) {
     memset(a, 0, sizeof(*a));
     kd_v72_init(&a->v72, SAMPLE_RATE);
     kd_a80_init(&a->a80, SAMPLE_RATE);
+    kd_phase90_init(&a->phaser, SAMPLE_RATE);
     biquad_set_hpf      (&a->hpf,    60.0f, 0.707f, SAMPLE_RATE);
     biquad_set_lowshelf (&a->body,   80.0f, 0.0f,   SAMPLE_RATE);
     biquad_set_highshelf(&a->air,  6000.0f, 0.0f,   SAMPLE_RATE);
 }
 
-/* 4-stage 1-pole allpass cascade — the Phase 90 / Maestro PS-1A model.
- * coef = (1 - g) / (1 + g) where g = tan(pi * f / sr). f sweeps with LFO. */
-static inline float phaser_4stage(float in, float coef, float *x, float *y) {
-    float v = in;
-    for (int i = 0; i < 4; i++) {
-        float new_y = -coef * v + x[i] + coef * y[i];
-        x[i] = v;
-        y[i] = new_y + DENORM_EPS;
-        v = new_y;
-    }
-    return v;
-}
-
 /* The studio chain, a block at a time: preamp, tape, EQ, filter in mono, then the phaser opens it to left and right */
-static void attitude_process(attitude_state_t *a, float *x, float *l, float *r, int n, float ladder_g, float ladder_k,
-                             float phaser_coef_l, float phaser_coef_r, float phaser_wet) {
+static void attitude_process(attitude_state_t *a, float *x, float *l, float *r, int n, float ladder_g, float ladder_k) {
     kd_v72_process(&a->v72, x, n);
     kd_a80_process(&a->a80, x, n);
     for (int i = 0; i < n; i++) x[i] = ladder_process(&a->ladder, biquad_tick(&a->air, biquad_tick(&a->body, biquad_tick(&a->hpf, x[i]))), ladder_g, ladder_k);
-    if (phaser_wet > 0.001f)
-        for (int i = 0; i < n; i++) {
-            float w = phaser_wet * 0.5f, d = x[i] * (1.0f - w);
-            l[i] = d + w * phaser_4stage(x[i], phaser_coef_l, a->ap_x, a->ap_y); r[i] = d + w * phaser_4stage(x[i], phaser_coef_r, a->ap_x_r, a->ap_y_r);
-        }
-    else for (int i = 0; i < n; i++) l[i] = r[i] = x[i];
+    kd_phase90_process(&a->phaser, x, l, r, n);
 }
 
 /* ──────────────────────────────────────────────────────────────────────────────
@@ -1402,6 +1385,7 @@ static void *create_instance(const char *module_dir, const char *json_defaults) 
     attitude_init(&inst->attitude);
     kd_v72_set(&inst->attitude.v72, inst->preamp_drive, 1);
     kd_a80_set(&inst->attitude.a80, inst->tape_amount, 1);
+    kd_phase90_set(&inst->attitude.phaser, inst->phaser_amount, 0.0f, 0, 0, 1);
     kd_emt156_init(&inst->comp, SAMPLE_RATE);
 
     update_clock_inc(inst);
@@ -2171,26 +2155,7 @@ static void render_1969(void *instance, int16_t *out_lr, int frames) {
     float ladder_kmax = 0.9f * ladder_n * ladder_n * ladder_n * ladder_n;
     if (ladder_k > ladder_kmax) ladder_k = ladder_kmax;
 
-    /* Phaser amount → both rate AND depth/wet (logarithmic rate taper)        */
-    float pa = inst->phaser_amount_s;
-    float phaser_rate_hz = 0.05f * powf(12.0f, pa);   /* 0.05 → 0.60 Hz log */
-    inst->attitude.lfo_phase += phaser_rate_hz * (float)frames / SAMPLE_RATE;
-    if (inst->attitude.lfo_phase >= 1.0f) inst->attitude.lfo_phase -= 1.0f;
-    float lfo_l = sinf(inst->attitude.lfo_phase * 2.0f * M_PI);
-    float lfo_r = sinf((inst->attitude.lfo_phase + 0.25f) * 2.0f * M_PI);  /* 90° offset */
-    /* Wider sweep range (50..1500 Hz) for deeper Krautrock-style movement.
-     * Depth grows from 0 → 600 Hz across the knob.                             */
-    float sweep_depth = pa * 600.0f;
-    float ph_freq_l = 400.0f + lfo_l * sweep_depth;
-    float ph_freq_r = 400.0f + lfo_r * sweep_depth;
-    if (ph_freq_l < 50.0f) ph_freq_l = 50.0f;
-    if (ph_freq_r < 50.0f) ph_freq_r = 50.0f;
-    /* Convert to allpass coefficient: a = (1-g)/(1+g) where g = tan(pi*f/sr) */
-    float gph_l = tanf(M_PI * ph_freq_l / SAMPLE_RATE);
-    float gph_r = tanf(M_PI * ph_freq_r / SAMPLE_RATE);
-    float phaser_coef_l = (1.0f - gph_l) / (1.0f + gph_l);
-    float phaser_coef_r = (1.0f - gph_r) / (1.0f + gph_r);
-    float phaser_wet = pa;
+    kd_phase90_set(&inst->attitude.phaser, inst->phaser_amount_s, 0.0f, 0, 0, 0);
 
     /* === Sequencer and drums: the block is cut where a step falls === */
     float drums[BLOCK_SIZE]; int done = 0;
@@ -2207,7 +2172,7 @@ static void render_1969(void *instance, int16_t *out_lr, int frames) {
     kd_drums_render(&inst->drums, drums + done, frames - done);
 
     float left[BLOCK_SIZE], right[BLOCK_SIZE];
-    attitude_process(&inst->attitude, drums, left, right, frames, ladder_g, ladder_k, phaser_coef_l, phaser_coef_r, phaser_wet);
+    attitude_process(&inst->attitude, drums, left, right, frames, ladder_g, ladder_k);
     kd_emt156_set(&inst->comp, inst->bus_comp_s, 0.0f, 0);
     kd_emt156_process(&inst->comp, left, right, frames);
 

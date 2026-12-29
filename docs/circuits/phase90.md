@@ -181,6 +181,9 @@ Sines, harmonics in dB re the **input**. Tolerance: gain ±0.3, H2 and H3 ±1.5 
 | High-passes, w = 1, a tone far from the notches (vo 0.336), 20 / 50 / 72 / 100 Hz | -9.3 / -2.4 / -1.2 / -0.7 dB, plus the table above | 0.2 dB |
 | Knob at 0 | output = input, bit for bit | exact |
 
+**Two lines the C code misses, on purpose** (2026-12-29): the third harmonic at 3 kHz with vo 0.183 comes out at -50.9 and -34.2 dB instead of -52.6 and -36.4. The circuit numbers are right; at 44.1 kHz even an exact solution gives -54.4 and -38.0.
+Running at 2x would bring them within 1 dB for twice the cost. Under -50 dB at the module's level it is not heard, so the stage stays at 1x.
+
 ## 7. What is uncertain
 
 1. **Width of the sweep.** With the drawn LFO and the JFET of the 2024 paper (2.63 mA/V²) the top would be 3.0 kHz of break, upper notch 7.2 kHz. The recipe follows the one measured unit: 1.37 and 3.3 kHz. Every pedal was trimmed and selected; a factor
