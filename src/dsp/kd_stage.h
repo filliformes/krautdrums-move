@@ -79,7 +79,7 @@ static void kd_stamp(double g[KD_NN][KD_NN], int a, int b, double y) {
 }
 
 /* build the matrices. fs = sample rate. keep = 1: the capacitors keep their voltages (a knob moves while the drum rings).
- * bias = 0: no operating point, the stage starts and works in absolute volts (gates that rest closed). Returns 0 on failure. */
+ * bias = 1: find the operating point; 2: only capacitors changed, the operating point of the last build still holds (saves most of the time). Returns 0 on failure. */
 static int kd_stage_build(kd_stage_t *s, const kd_net_t *n, double fs, int keep, int bias) {
     double gr[KD_NN][KD_NN], S[KD_NN][KD_NN], js[KD_NN], v[KD_NN]; int N = n->nn;
     double old[KD_NC]; for (int i = 0; i < KD_NC; i++) old[i] = keep ? s->cop[i] : 0.0;
@@ -91,8 +91,8 @@ static int kd_stage_build(kd_stage_t *s, const kd_net_t *n, double fs, int keep,
     }
     for (int i = 0; i < N; i++) gr[i][i] += 1e-12;
 #define KD_V(x, k) ((k) >= 0 ? (x)[k] : 0.0)
-    double vbe = 0.0, vbc = -1.0;
-    if (bias) {                                                /* operating point: capacitors open */
+    double vbe = s->vbe0, vbc = s->vbc0;
+    if (bias == 1) {                                                /* operating point: capacitors open */
         double T[KD_NN][KD_NN]; memcpy(T, gr, sizeof T); if (!kd_invert(T, N)) return 0;
         /* reduce to the two junctions: v = v_open - K i */
         double vo[KD_NN]; for (int i = 0; i < N; i++) { vo[i] = 0; for (int j = 0; j < N; j++) vo[i] += T[i][j] * js[j]; }
@@ -117,7 +117,7 @@ static int kd_stage_build(kd_stage_t *s, const kd_net_t *n, double fs, int keep,
         double j[KD_NN]; memcpy(j, js, sizeof j); j[B] -= i1 + i2; if (E >= 0) j[E] += i1; if (C >= 0) j[C] += i2;
         for (int i = 0; i < N; i++) { v[i] = 0; for (int k = 0; k < N; k++) v[i] += T[i][k] * j[k]; }
         s->i0 = (float)IF;
-    } else { vbc = 0.0; s->i0 = (float)n->is; }
+    }
     s->vbe0 = vbe; s->vbc0 = (float)vbc; s->is = (float)n->is; s->af = (float)(1 + 1 / n->bf); s->ar = (float)(1 + 1 / n->br);
     s->nc = n->nc; s->nu = n->nu;
     memcpy(S, gr, sizeof S);
@@ -137,10 +137,10 @@ static int kd_stage_build(kd_stage_t *s, const kd_net_t *n, double fs, int keep,
         ((float *)s->ci[0])[r] = (float)(-f * KD_PP(ta[r], tb[r], B, E)); ((float *)s->ci[1])[r] = (float)(-f * KD_PP(ta[r], tb[r], B, C));
     }
     for (int k = 0; k < 2; k++) ((float *)s->ci[k])[8] = ((float *)s->ci[k])[9] = 0.0f;      /* the junctions feel themselves through K, in kd_solve */
-    for (int i = 0; i < n->nc; i++) { s->cop[i] = KD_V(v, n->c[i].a) - KD_V(v, n->c[i].b); ((float *)s->w)[i] = (float)(keep ? old_w[i] + old[i] - s->cop[i] : 0.0); }
-    s->K11 = (float)KD_PP(B, E, B, E); s->K12 = (float)KD_PP(B, E, B, C); s->K22 = (float)KD_PP(B, C, B, C); s->kf = s->K11 * s->af - s->K12; s->b0 = (float)(log(n->is) + vbe / KD_VT); s->ir0 = bias && vbc > 0.2 ? (float)(n->is * exp(vbc / KD_VT)) : 0.0f;
+    for (int i = 0; i < n->nc; i++) { if (bias == 1) s->cop[i] = KD_V(v, n->c[i].a) - KD_V(v, n->c[i].b); ((float *)s->w)[i] = (float)(keep ? old_w[i] + old[i] - s->cop[i] : 0.0); }
+    s->K11 = (float)KD_PP(B, E, B, E); s->K12 = (float)KD_PP(B, E, B, C); s->K22 = (float)KD_PP(B, C, B, C); s->kf = s->K11 * s->af - s->K12; s->b0 = (float)(log(n->is) + vbe / KD_VT); s->ir0 = vbc > 0.2 ? (float)(n->is * exp(vbc / KD_VT)) : 0.0f;
     s->Rm = (float)KD_S(n->ma, n->ma);
-    s->vout0 = (float)(KD_V(v, n->oa) - KD_V(v, n->ob)); s->vm0 = (float)KD_V(v, n->ma);
+    if (bias == 1) { s->vout0 = (float)(KD_V(v, n->oa) - KD_V(v, n->ob)); s->vm0 = (float)KD_V(v, n->ma); }
     if (!keep) { s->be = s->bc = s->d1 = s->d2 = s->vm = 0.0f; }
     return 1;
 }

@@ -101,7 +101,7 @@ static float kd_trim_for(const kd_tone_def_t *d, float times) {            /* tr
     return lim - p * powf(q / p, f);
 }
 
-static int kd_build_tone(kd_stage_t *st, const kd_tone_def_t *d, double fs, double size, float times, int keep) {
+static int kd_build_tone(kd_stage_t *st, const kd_tone_def_t *d, double fs, double size, float times, int keep, int bias) {
     enum { RAIL, C, A, K, B, b, e, w, g, o }; kd_net_t n; memset(&n, 0, sizeof n); n.vcc = 24.0; n.nn = 10;
     double x = kd_trim_for(d, times), wd = M_PI * d->f0 / size / fs, s = size * wd / tan(wd);          /* s: also undoes the 5 cent pitch error of the trapezoidal rule */
     kd_r(&n, KD_SUP, RAIL, d->rs); kd_r(&n, RAIL, KD_GND, 6568.0);                                    /* 8.2k and 33k of the resting monostable */
@@ -111,7 +111,7 @@ static int kd_build_tone(kd_stage_t *st, const kd_tone_def_t *d, double fs, doub
     else { kd_r(&n, e, w, KD_POT * (1 - x) + .5); kd_r(&n, w, g, KD_POT * x + .5); kd_r(&n, g, KD_GND, d->re > 0 ? d->re : 1.0); kd_c(&n, w, KD_GND, d->cby); }
     if (d->co > 0) { kd_c(&n, C, o, d->co); kd_r(&n, o, KD_GND, d->ro); } else kd_r(&n, C, o, 1.0), kd_r(&n, o, KD_GND, 1e9);
     kd_u(&n, K, 1.0); n.ma = K; n.oa = o; n.ob = KD_GND; kd_bc108(&n, C, b, e, 300.0);
-    return kd_stage_build(st, &n, fs, keep, 1);
+    return kd_stage_build(st, &n, fs, keep, bias);
 }
 
 static int kd_build_claves2(kd_stage_t *st, double fs) {                   /* the claves' second transistor: biased by 330k and 22k, hit through 120k: it clips */
@@ -159,7 +159,7 @@ static void kd_drums_init(kd_drums_t *d, double fs) {
     memset(d, 0, sizeof *d); d->fs = fs; d->seed = 0x1969D1u; d->noise_level = 0.25f;
     for (int i = 0; i < KD_NVOICE; i++) {
         const kd_voice_def_t *q = &KD_VOICES[i]; kd_dvoice_t *v = &d->v[i]; v->size_now = q->size; v->decay_now = 1.0f; v->sgain = 1.0f;
-        if (q->tone >= 0) kd_build_tone(&v->st, &KD_TONES[q->tone], fs, q->size, 1.0f, 0);
+        if (q->tone >= 0) kd_build_tone(&v->st, &KD_TONES[q->tone], fs, q->size, 1.0f, 0, 1);
         if (q->tone == KT_CLAVES) kd_build_claves2(&v->st2, fs);
         if (q->gate >= 0) { kd_build_gate(&v->g_on, &KD_GATES[q->gate], fs, q->gsize, 1, 0); kd_build_gate(&v->g_off, &KD_GATES[q->gate], fs, q->gsize, 0, 0); }
         if (q->bell) { kd_build_bell_osc(&v->osc, fs, q->size); kd_build_bell_gate(&v->bell, fs); KD_W(v->osc, 0) = 1.0f; }
@@ -188,7 +188,8 @@ static void kd_drums_levels(kd_drums_t *d, const float lv[KD_NLEVEL], int snap) 
 static void kd_drums_tune(kd_drums_t *d, int i, float pitch, float times) {
     const kd_voice_def_t *q = &KD_VOICES[i]; kd_dvoice_t *v = &d->v[i]; float size = q->size / pitch;
     if (fabsf(size - v->size_now) < 2e-5f * size && fabsf(times - v->decay_now) < 2e-3f * times) return;
-    if (q->tone >= 0) kd_build_tone(&v->st, &KD_TONES[q->tone], d->fs, size, times, 1);
+    /* the trim pot moves the bias only in the bass drum, where it is not bypassed; drift never does */
+    if (q->tone >= 0) kd_build_tone(&v->st, &KD_TONES[q->tone], d->fs, size, times, 1, KD_TONES[q->tone].rheo && times != v->decay_now ? 1 : 2);
     if (q->gate >= 0 && times != v->decay_now) kd_build_gate(&v->g_off, &KD_GATES[q->gate], d->fs, q->gsize * powf(times, 0.7f), 0, 1);
     if (q->bell && size != v->size_now) { kd_stage_t s = v->osc; kd_build_bell_osc(&v->osc, d->fs, size); for (int k = 0; k < s.nc; k++) KD_W(v->osc, k) = KD_W(s, k); v->osc.be = s.be; v->osc.bc = s.bc; }
     v->size_now = size; v->decay_now = times;

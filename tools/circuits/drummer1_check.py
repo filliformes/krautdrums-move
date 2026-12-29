@@ -48,7 +48,10 @@ def kit():
     for i in range(16):
         d = L.kd_new(44100.0); L.kd_levels(d, P(lv)); o = np.zeros(128 * 260, np.float32); L.kd_hit(d, i, 1.0); L.kd_run(d, P(o), 260); L.kd_free(d); S = np.fft.rfft(o); F = np.fft.rfftfreq(len(o), 1 / FS); S[F < 300] = 0; h = np.fft.irfft(S); r = lambda x: max(x[j:j + 2205].std() for j in range(0, 20000, 441))
         print("%-8s peak %6.1f dBFS   50 ms rms %6.1f   above 300 Hz %6.1f" % (nm[i], *[20 * math.log10(v + 1e-9) for v in (abs(o).max(), r(o), r(h))]))
+def cost():
+    r = np.zeros(11, np.float32); L.kd_profile.argtypes = [FP]; L.kd_profile(P(r))
+    print("x86 us, fastest run: retune by drift %.1f, by All Decay (bass) %.1f, trigger %.2f | block: idle %.1f, tone %.1f, long cymbal %.1f, claves %.1f, cow bell %.1f, snare %.1f, all nine %.1f, nine hit and retuned %.1f" % tuple(r))
 def prof():
     from drummer1_voices_sim import tau_of
     import cProfile, pstats; q = cProfile.Profile(); q.enable(); tau_of("conga", .83); tau_of("conga", .95); q.disable(); pstats.Stats(q).sort_stats("tottime").print_stats(6)
-if __name__ == "__main__": a = sys.argv[1:]; {"op": op, "tone": lambda: tone(int(a[1])), "amp": amp, "voices": voices, "bell": bell, "kit": kit, "gate": lambda: gate(int(a[1]), float(a[2]) if len(a) > 2 else .7), "prof": prof}[a[0]]()
+if __name__ == "__main__": a = sys.argv[1:]; {"op": op, "tone": lambda: tone(int(a[1])), "amp": amp, "voices": voices, "bell": bell, "kit": kit, "cost": cost, "gate": lambda: gate(int(a[1]), float(a[2]) if len(a) > 2 else .7), "prof": prof}[a[0]]()
