@@ -36,8 +36,7 @@
 #define BLOCK_SIZE        128
 #define NUM_VOICES        16
 #define NUM_RHYTHMS       16
-#define MAX_RHYTHM_STEPS  32
-#define RHYTHM_CYCLE      96    /* common multiple of the 12-, 16- and 32-step patterns */
+#define RHYTHM_CYCLE      96    /* common multiple of the 12- and 16-step counts, and of the old engine's patterns */
 #define DELAY_BUF_SIZE    180224     /* 4.09 s @ 44.1k: a whole note (1/1) at 60 BPM is 4 s */
 #define DELAY_MAX_SAMPLES (DELAY_BUF_SIZE - 256)
 #define NUM_RHYTHM_OPTS   17    /* Off + 16 rhythm patterns */
@@ -312,6 +311,8 @@ static inline float ladder_process(ladder_t *l, float in, float g, float k) {
 
 /* Drums: the 1969 circuit itself (kd_drummer1.h). The eight level groups are its eight knobs. */
 #include "kd_drummer1.h"
+#include "kd_rhythm.h"
+#include "kd_classic.h"
 #define VOICE_GROUP_BASS    0
 #define VOICE_GROUP_CONGA   1
 #define VOICE_GROUP_TOM1    2
@@ -352,294 +353,7 @@ static int note_to_rhythm_idx(int note) {
     return note - 52;
 }
 
-/* ──────────────────────────────────────────────────────────────────────────────
- * Rhythm patterns
- *
- * Each rhythm = 16 steps × 9 voice slots (each slot is the *base* voice in its
- * group; variations are not sequenced from rhythm patterns). Step value = velocity
- * (0-127). When multiple rhythms are active, velocities are MAX-merged across
- * rhythms, then density-scaled.
- *
- * Voice slot indices in patterns:
- *   0=Bass  1=Conga  2=Tom1  3=Tom2  4=Claves  5=Snare  6=ShortCym  7=LongCym  8=CowBell
- *
- * NOTE: These are starting-point grooves. Vincent should tune the velocities and
- * step counts by ear against the original Drummer One reference recordings.
- * ────────────────────────────────────────────────────────────────────────────── */
-
-#define R_(...) {__VA_ARGS__}
-
-typedef struct {
-    const char *name;
-    int   len_steps;                /* 12, 16, or up to MAX_RHYTHM_STEPS */
-    /* Step velocities per voice slot. 0 = silent, 1-127 = velocity. */
-    uint8_t steps[9][MAX_RHYTHM_STEPS];
-} rhythm_def_t;
-
-/* ── 16 Drummer-One rhythms in panel order ───────────────────────────────────
- *   Pad layout (left half of Move grid):
- *     ROW 4 (top):  [Rock  ][SlowRck][Shake ][R&Blues]   indices 12-15
- *     ROW 3:        [Rumba ][Samba  ][Mambo ][BossaN ]   indices  8-11
- *     ROW 2:        [Swing ][Slow   ][Beguin][ChaCha ]   indices  4-7
- *     ROW 1 (bot):  [Waltz ][Tango  ][Polka ][PasoD  ]   indices  0-3
- *
- * Patterns are 16 steps (1 bar of 4/4 in 16ths) by default. Waltz is 12
- * (3/4 in 16ths). Slow Rock is 12 (12/8 triplet feel). Patterns shorter
- * than 16 loop within sequencer_step's `step % len_steps` modulo.
- *
- * Velocity map: ~110 = strong, ~80 = normal, ~60 = ghost, 0 = silent.
- * ───────────────────────────────────────────────────────────────────────────── */
-
-static const rhythm_def_t RHYTHMS[NUM_RHYTHMS] = {
-    /* ──────────────────────────────────── 0 — Waltz (3/4, 12 steps) ───
-     * Classic ballroom waltz: bass on 1, light snare brushes on 2 and 3,
-     * cymbal on every beat. */
-    {"Waltz", 12, {
-        /* Bass    */ R_(110,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* Conga   */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* Tom 1   */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* Tom 2   */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* Claves  */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* Snare   */ R_(0,0,0,0, 90,0,0,0, 90,0,0,0),
-        /* ShortCy */ R_(80,0,0,0, 80,0,0,0, 80,0,0,0),
-        /* LongCy  */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* CowBell */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0),
-    }},
-
-    /* ──────────────────────────────────── 1 — Tango (4/4, 16 steps) ───
-     * Habanera figure: dotted-quarter + sixteenth + eighth + eighth.
-     * Bass plays the habanera, claves trace tango clave (1, ee, 3, 4). */
-    {"Tango", 16, {
-        /* Bass    */ R_(110,0,0,80, 0,0,0,0, 100,0,0,0, 0,0,0,0),
-        /* Conga   */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* Tom 1   */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* Tom 2   */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* Claves  */ R_(100,0,0,80, 0,0,100,0, 100,0,0,0, 100,0,0,0),
-        /* Snare   */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 90,0,0,0),
-        /* ShortCy */ R_(70,0,70,0, 70,0,70,0, 70,0,70,0, 70,0,70,0),
-        /* LongCy  */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* CowBell */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-    }},
-
-    /* ──────────────────────────────────── 2 — Polka (2/4 × 2, 16 steps) ──
-     * Bouncy oom-pah-oom-pah, fast tempo. Bass on 1 of each 2/4 bar,
-     * snare on 2 of each. */
-    {"Polka", 16, {
-        /* Bass    */ R_(110,0,0,0, 0,0,0,0, 100,0,0,0, 0,0,0,0),
-        /* Conga   */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* Tom 1   */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* Tom 2   */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* Claves  */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* Snare   */ R_(0,0,0,0, 100,0,0,0, 0,0,0,0, 100,0,0,0),
-        /* ShortCy */ R_(80,0,80,0, 80,0,80,0, 80,0,80,0, 80,0,80,0),
-        /* LongCy  */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* CowBell */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-    }},
-
-    /* ──────────────────────────────────── 3 — Paso Doble (2/4 march × 2) ──
-     * Spanish bullfight march. Strong bass on every quarter, military snare,
-     * crash cymbal on the 1 of each bar, tom pickup at the end. */
-    {"Paso Doble", 16, {
-        /* Bass    */ R_(110,0,0,0, 100,0,0,0, 110,0,0,0, 100,0,0,0),
-        /* Conga   */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* Tom 1   */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,80,90),
-        /* Tom 2   */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* Claves  */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* Snare   */ R_(0,0,0,0, 90,0,0,0, 0,0,0,0, 90,0,0,0),
-        /* ShortCy */ R_(80,0,0,0, 80,0,0,0, 80,0,0,0, 80,0,0,0),
-        /* LongCy  */ R_(110,0,0,0, 0,0,0,0, 110,0,0,0, 0,0,0,0),
-        /* CowBell */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-    }},
-
-    /* ──────────────────────────────────── 4 — Swing (4/4 swung, 16 steps) ──
-     * Big-band swing. Feathered bass on 1 and 3, snare on 2 and 4 (HH-pedal
-     * style), ride cymbal "ding ding-a ding-a" pattern. The swung 8th-note
-     * feel is implicit; on a 16-step grid it's approximated with off-beat
-     * ghost ride hits at velocity 60. */
-    {"Swing", 16, {
-        /* Bass    */ R_(80,0,0,0, 0,0,0,0, 80,0,0,0, 0,0,0,0),
-        /* Conga   */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* Tom 1   */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* Tom 2   */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* Claves  */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* Snare   */ R_(0,0,0,0, 90,0,0,0, 0,0,0,0, 90,0,0,0),
-        /* ShortCy */ R_(100,0,60,0, 100,60,0,0, 100,0,60,0, 100,60,0,0),
-        /* LongCy  */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* CowBell */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-    }},
-
-    /* ──────────────────────────────────── 5 — Slow (4/4 ballad, 16 steps) ──
-     * Generic slow ballad pattern. Kick on 1 and 3, snare on 2 and 4,
-     * steady 8th-note cymbal. Distinct from "Slow Rock" (which is 12/8). */
-    {"Slow", 16, {
-        /* Bass    */ R_(100,0,0,0, 0,0,0,0, 90,0,0,0, 0,0,0,0),
-        /* Conga   */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* Tom 1   */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* Tom 2   */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* Claves  */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* Snare   */ R_(0,0,0,0, 100,0,0,0, 0,0,0,0, 100,0,0,0),
-        /* ShortCy */ R_(70,0,70,0, 70,0,70,0, 70,0,70,0, 70,0,70,0),
-        /* LongCy  */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* CowBell */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-    }},
-
-    /* ──────────────────────────────────── 6 — Beguine (4/4, 16 steps) ──
-     * Caribbean ballroom rhythm from Martinique. Characteristic accent on
-     * AND of 1 (rumba-like). Bass plays 1 + AND-of-3, claves play a rumba
-     * clave variant, conga drives the off-beats. */
-    {"Beguine", 16, {
-        /* Bass    */ R_(110,0,0,0, 0,0,0,0, 0,0,100,0, 0,0,0,0),
-        /* Conga   */ R_(0,0,60,0, 0,0,60,0, 0,0,60,0, 0,0,60,0),
-        /* Tom 1   */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* Tom 2   */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* Claves  */ R_(100,0,0,90, 0,0,100,0, 0,0,100,0, 100,0,0,0),
-        /* Snare   */ R_(0,0,0,0, 80,0,0,0, 0,0,0,0, 80,0,0,0),
-        /* ShortCy */ R_(60,0,60,0, 60,0,60,0, 60,0,60,0, 60,0,60,0),
-        /* LongCy  */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* CowBell */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-    }},
-
-    /* ──────────────────────────────────── 7 — Cha-Cha (4/4, 16 steps) ──
-     * "One, two, cha-cha-cha". The cha-cha-cha hits land on 4-AND-1.
-     * Steady cha-cha cowbell on every quarter, with the trademark cha-cha-cha
-     * on claves. */
-    {"Cha-Cha", 16, {
-        /* Bass    */ R_(110,0,0,0, 100,0,0,0, 100,0,0,0, 100,0,100,0),
-        /* Conga   */ R_(0,0,60,0, 0,0,60,0, 0,0,60,0, 0,0,60,0),
-        /* Tom 1   */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* Tom 2   */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* Claves  */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 100,0,100,0),
-        /* Snare   */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* ShortCy */ R_(80,0,80,0, 80,0,80,0, 80,0,80,0, 80,0,80,0),
-        /* LongCy  */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* CowBell */ R_(110,0,0,0, 100,0,0,0, 100,0,0,0, 100,0,100,0),
-    }},
-
-    /* ──────────────────────────────────── 8 — Rumba (4/4, 16 steps) ──
-     * Forward (3-2) son clave: positions 0, 3, 6, 10, 12 in 16ths.
-     * Conga plays tumbao, light snare on 2 and 4. */
-    {"Rumba", 16, {
-        /* Bass    */ R_(100,0,0,0, 0,0,90,0, 0,0,0,0, 100,0,0,0),
-        /* Conga   */ R_(0,0,0,60, 60,0,0,60, 60,0,0,60, 60,0,0,60),
-        /* Tom 1   */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* Tom 2   */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* Claves  */ R_(100,0,0,90, 0,0,100,0, 0,0,100,0, 100,0,0,0),
-        /* Snare   */ R_(0,0,0,0, 70,0,0,0, 0,0,0,0, 70,0,0,0),
-        /* ShortCy */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* LongCy  */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* CowBell */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-    }},
-
-    /* ──────────────────────────────────── 9 — Samba (2/4 fast, 16 steps) ──
-     * Brazilian samba in the 16-step view = 2 bars of 2/4. Surdo bass plays
-     * heavy on "1" with prep notes on AND-of-2, conga on a partido-alto
-     * pattern, 16th-note shaker (ShortCy) drives the engine. */
-    {"Samba", 16, {
-        /* Bass    */ R_(110,0,0,0, 0,0,100,0, 0,0,0,0, 0,0,100,0),
-        /* Conga   */ R_(0,0,70,0, 0,70,0,0, 70,0,0,70, 0,0,70,0),
-        /* Tom 1   */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* Tom 2   */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* Claves  */ R_(100,0,0,0, 90,0,0,100, 0,0,100,0, 0,0,90,0),
-        /* Snare   */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* ShortCy */ R_(70,70,70,70, 70,70,70,70, 70,70,70,70, 70,70,70,70),
-        /* LongCy  */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* CowBell */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-    }},
-
-    /* ──────────────────────────────────── 10 — Mambo (4/4, 16 steps) ──
-     * Cuban mambo with 2-3 son clave (positions 2, 5, 8, 11, 13).
-     * Cowbell plays cascara, conga on tumbao, bass syncopated. */
-    {"Mambo", 16, {
-        /* Bass    */ R_(100,0,0,0, 0,0,90,0, 0,0,100,0, 0,0,90,0),
-        /* Conga   */ R_(60,0,60,0, 0,0,60,0, 60,0,60,0, 0,0,60,0),
-        /* Tom 1   */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* Tom 2   */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* Claves  */ R_(0,0,100,0, 0,100,0,0, 100,0,0,100, 0,100,0,0),
-        /* Snare   */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* ShortCy */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* LongCy  */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* CowBell */ R_(110,0,100,0, 110,0,100,0, 110,0,100,0, 110,0,100,0),
-    }},
-
-    /* ──────────────────────────────────── 11 — Bossa Nova (4/4, 16 steps) ──
-     * One bar of the classic 2-bar bossa pattern. Surdo bass on 1 and 3 with
-     * soft prep notes on AND-of-2 and AND-of-4. Bossa 3-2 clave on claves.
-     * 16th-note cabasa figure drives the cymbal. */
-    {"Bossa-Nova", 16, {
-        /* Bass    */ R_(110,0,0,0, 0,0,0,60, 100,0,0,0, 0,0,0,60),
-        /* Conga   */ R_(0,0,60,0, 0,60,0,0, 0,60,0,0, 0,60,0,0),
-        /* Tom 1   */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* Tom 2   */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* Claves  */ R_(100,0,0,90, 0,0,100,0, 0,0,100,0, 100,0,0,0),
-        /* Snare   */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* ShortCy */ R_(70,70,70,70, 70,70,70,70, 70,70,70,70, 70,70,70,70),
-        /* LongCy  */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* CowBell */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-    }},
-
-    /* ──────────────────────────────────── 12 — Rock (4/4, 16 steps) ──
-     * Standard rock beat. Kick on 1 and 3 with extra kick on AND-of-3,
-     * snare on 2 and 4, 8th-note hi-hat. */
-    {"Rock", 16, {
-        /* Bass    */ R_(110,0,0,0, 0,0,0,0, 100,0,100,0, 0,0,0,0),
-        /* Conga   */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* Tom 1   */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* Tom 2   */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* Claves  */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* Snare   */ R_(0,0,0,0, 110,0,0,0, 0,0,0,0, 110,0,0,0),
-        /* ShortCy */ R_(80,0,80,0, 80,0,80,0, 80,0,80,0, 80,0,80,0),
-        /* LongCy  */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* CowBell */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-    }},
-
-    /* ──────────────────────────────────── 13 — Slow Rock (12/8, 12 steps) ──
-     * Triplet-based ballad (each step = 8th-note triplet). Bass on beats 1
-     * and 3, snare on beats 2 and 4. Cymbal plays every triplet 8th with
-     * accents on the downbeats. */
-    {"Slow Rock", 12, {
-        /* Bass    */ R_(110,0,0,0, 0,0,100,0, 0,0,0,0),
-        /* Conga   */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* Tom 1   */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* Tom 2   */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* Claves  */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* Snare   */ R_(0,0,0,100, 0,0,0,0, 0,100,0,0),
-        /* ShortCy */ R_(90,60,60,90, 60,60,90,60, 60,90,60,60),
-        /* LongCy  */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* CowBell */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0),
-    }},
-
-    /* ──────────────────────────────────── 14 — Shake (4/4 fast, 16 steps) ──
-     * 1960s shake/twist beat. 4-on-the-floor kick, hard backbeat snare,
-     * heavy 8th-note tambourine on cymbal with strong/weak alternation,
-     * crash on the 1. */
-    {"Shake", 16, {
-        /* Bass    */ R_(100,0,0,0, 100,0,0,0, 100,0,0,0, 100,0,0,0),
-        /* Conga   */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* Tom 1   */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* Tom 2   */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* Claves  */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* Snare   */ R_(0,0,0,0, 100,0,0,0, 0,0,0,0, 100,0,0,0),
-        /* ShortCy */ R_(100,60,100,60, 100,60,100,60, 100,60,100,60, 100,60,100,60),
-        /* LongCy  */ R_(110,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* CowBell */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-    }},
-
-    /* ──────────────────────────────────── 15 — R & Blues (4/4 shuffle, 16 steps) ──
-     * 60s R&B / Stax-style shuffle. Syncopated bass on 1, &-of-2, 3, &-of-4.
-     * Hard backbeat snare on 2 and 4. Hi-hat 8ths (the shuffle is felt in
-     * the swung tempo, not encoded in the grid). */
-    {"R & Blues", 16, {
-        /* Bass    */ R_(110,0,0,0, 0,0,90,0, 100,0,0,0, 0,0,90,0),
-        /* Conga   */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* Tom 1   */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* Tom 2   */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* Claves  */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* Snare   */ R_(0,0,0,0, 100,0,0,0, 0,0,0,0, 100,0,0,0),
-        /* ShortCy */ R_(80,0,80,0, 80,0,80,0, 80,0,80,0, 80,0,80,0),
-        /* LongCy  */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-        /* CowBell */ R_(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0),
-    }},
-};
+/* The rhythms are the wiring of the machine itself: kd_rhythm.h. */
 
 /* ──────────────────────────────────────────────────────────────────────────────
  * Master FX — saturation, multi-mode tape delay, spring reverb
@@ -905,6 +619,13 @@ typedef struct {
  * ────────────────────────────────────────────────────────────────────────────── */
 
 typedef struct {
+    /* === Engine switch: the 1969 circuits, or the whole old instrument (kd_classic.c) === */
+    void         *classic;
+    int           engine;                 /* what the menu asks: 0 = 1969, 1 = Old */
+    int           engine_on;              /* what is playing */
+    int           fade_in;                /* first block after a switch */
+    int           wash;                   /* the resting engine is being emptied: position, -1 = done */
+
     /* === voices === */
     kd_drums_t    drums;
     int           tune_next;              /* voices are retuned a few per block while All Decay moves */
@@ -917,7 +638,7 @@ typedef struct {
      * in a slot, that slot is cleared; otherwise N takes the first free slot.
      * The 8-slot cap means you can have at most 8 distinct rhythms running.   */
     int           rhythm_slots[NUM_RHYTHM_SLOTS];
-    int           clock_step;             /* 0..MAX_RHYTHM_STEPS-1, advances at step rate */
+    int           clock_step;             /* 0..RHYTHM_CYCLE-1, advances at step rate */
     float         clock_phase;            /* 0..1, advances per-sample, wraps each step */
     float         clock_inc;              /* per-sample increment based on tempo */
     int           sync_to_host;           /* 0 = free, 1 = sync (uses host MIDI clock) */
@@ -1016,36 +737,17 @@ static void sequencer_step(kd_inst_t *inst, int step) {
      * across slots collapse into one bit (OR semantics), so the user can
      * safely set the same rhythm on multiple knobs without doubling triggers. */
     uint32_t mask = 0;
-    int n_active = 0;
     for (int s = 0; s < NUM_RHYTHM_SLOTS; s++) {
         int r = inst->rhythm_slots[s];
-        if (r >= 0 && r < NUM_RHYTHMS && !(mask & (1u << r))) {
-            mask |= (1u << r);
-            n_active++;
-        }
+        if (r >= 0 && r < NUM_RHYTHMS) mask |= 1u << r;
     }
-    if (n_active == 0) return;
+    if (!mask) return;
 
-    /* Density: probabilistic trigger gating (NOT velocity scaling).
-     *   p_keep = density × (1 / sqrt(N_active))                                */
-    float p_keep = inst->density_s;
-    if (n_active > 1) p_keep *= 1.0f / sqrtf((float)n_active);
-
-    /* For each voice slot 0..8, take max velocity across active rhythms at this step */
-    for (int vslot = 0; vslot < 9; vslot++) {
-        uint8_t max_vel = 0;
-        for (int p = 0; p < NUM_RHYTHMS; p++) {
-            if (!(mask & (1u << p))) continue;
-            const rhythm_def_t *r = &RHYTHMS[p];
-            int s = step % r->len_steps;
-            uint8_t vel = r->steps[vslot][s];
-            if (vel > max_vel) max_vel = vel;
-        }
-        if (max_vel > 0) {
-            if (rand_unipolar() > p_keep) continue;
-            voice_trigger(inst, vslot, max_vel / 127.0f);
-        }
-    }
+    /* The matrix knows one loudness. A 12-step rhythm shortens the count of all; buttons pressed together also share
+     * their wires, as in the machine. Density is ours: the chance that a hit is played. */
+    uint16_t hits = kd_rhythm_step(mask, step % kd_rhythm_len(mask), 1);
+    for (int v = 0; v < 9; v++)
+        if ((hits >> v & 1) && rand_unipolar() <= inst->density_s) voice_trigger(inst, v, 1.0f);
 }
 
 /* ──────────────────────────────────────────────────────────────────────────────
@@ -1811,11 +1513,23 @@ static const knob_def_t KNOB_MAP_PAGE[5][8] = {
  * Lifecycle
  * ────────────────────────────────────────────────────────────────────────────── */
 
+typedef struct {
+    uint32_t api_version; int sample_rate, frames_per_block; uint8_t *mapped_memory;
+    int audio_out_offset, audio_in_offset; void (*log)(const char *);
+    int (*midi_send_internal)(const uint8_t *, int); int (*midi_send_external)(const uint8_t *, int);
+    int (*get_clock_status)(void); void *mod_emit_value, *mod_clear_source, *mod_host_ctx;
+    float (*get_bpm)(void);
+} kd_host_t;
+static const kd_host_t *g_host;
+
 static void *create_instance(const char *module_dir, const char *json_defaults) {
     (void)module_dir;
     (void)json_defaults;
     kd_inst_t *inst = (kd_inst_t *)calloc(1, sizeof(kd_inst_t));
     if (!inst) return NULL;
+    inst->classic = kdc_create(g_host);
+    if (!inst->classic) { free(inst); return NULL; }
+    inst->wash = -1;
 
     /* Default group levels */
     inst->level[VOICE_GROUP_BASS]    = 0.85f;
@@ -1897,6 +1611,7 @@ static void *create_instance(const char *module_dir, const char *json_defaults) 
 }
 
 static void destroy_instance(void *instance) {
+    if (instance) kdc_destroy(((kd_inst_t *)instance)->classic);
     free(instance);
 }
 
@@ -1905,9 +1620,12 @@ static void destroy_instance(void *instance) {
  * ────────────────────────────────────────────────────────────────────────────── */
 
 static void on_midi(void *instance, const uint8_t *msg, int len, int source) {
-    (void)source;
     kd_inst_t *inst = (kd_inst_t *)instance;
     if (len < 1) return;
+    /* Clock and rhythm pads go to both engines, so that they stay together; drum pads only to the one that plays */
+    int drum_pad = len >= 3 && (msg[0] & 0xF0) == 0x90 && note_to_voice_idx(msg[1]) >= 0;
+    if (!drum_pad || inst->engine_on == 1) kdc_midi(inst->classic, msg, len, source);
+    if (drum_pad && inst->engine_on == 1) return;
 
     uint8_t status = msg[0];
 
@@ -1993,6 +1711,7 @@ static int parse_enum(const char *val, const char *const *opts, int n_opts) {
 }
 
 static const char *TEMPO_MODE_OPTS[2]  = {"Free", "Sync"};
+static const char *ENGINE_OPTS[2]      = {"1969", "Old"};
 static const char *LIMITER_OPTS[2]     = {"Off",  "On"};
 static const char *DELAY_TYPE_OPTS[3]  = {"Tape", "Magnetic", "Space"};
 static const char *REVERB_TYPE_OPTS[3] = {"Plate", "Spring", "Chamber"};
@@ -2034,6 +1753,9 @@ static inline int knob_to_div_idx(float norm) {
 static void set_param(void *instance, const char *key, const char *val) {
     kd_inst_t *inst = (kd_inst_t *)instance;
     if (!key || !val) return;
+
+    if (strcmp(key, "engine") == 0) { inst->engine = parse_enum(val, ENGINE_OPTS, 2); return; }
+    kdc_set(inst->classic, key, val);                         /* both engines share every other control */
 
     /* Page navigation: Schwung sends set_param("_level", "<PageName>") */
     if (strcmp(key, "_level") == 0) {
@@ -2115,14 +1837,15 @@ static void set_param(void *instance, const char *key, const char *val) {
      * leaving newer fields at their defaults.                                  */
     if (strcmp(key, "state") == 0) {
         int tempo_mode_i, limiter_i, delay_type_i, reverb_type_i, delay_sync_i = 0;
-        int rs[NUM_RHYTHM_SLOTS] = {-1, -1, -1, -1, -1, -1, -1, -1};
+        int rs[NUM_RHYTHM_SLOTS] = {-1, -1, -1, -1, -1, -1, -1, -1}, engine_i = 0;
         int n = sscanf(val,
             "%f %f %f %f %f %f %f %f "    /* 8 levels */
             "%f %f %f %f %f %f %f %f "    /* 8 fx */
             "%f %f %f %f %f %f %f %f "    /* 8 attitude */
             "%f %d %f %d %d %d %f %f "    /* 8 general */
             "%d "                          /* delay_sync */
-            "%d %d %d %d %d %d %d %d",    /* 8 rhythm slots */
+            "%d %d %d %d %d %d %d %d "    /* 8 rhythm slots */
+            "%d",                          /* engine: sets saved before it existed open on 1969 */
             &inst->level[0], &inst->level[1], &inst->level[2], &inst->level[3],
             &inst->level[4], &inst->level[5], &inst->level[6], &inst->level[7],
             &inst->delay_mix, &inst->delay_time_norm, &inst->delay_fb,
@@ -2135,7 +1858,7 @@ static void set_param(void *instance, const char *key, const char *val) {
             &limiter_i, &delay_type_i, &reverb_type_i,
             &inst->master_vol, &inst->density,
             &delay_sync_i,
-            &rs[0], &rs[1], &rs[2], &rs[3], &rs[4], &rs[5], &rs[6], &rs[7]);
+            &rs[0], &rs[1], &rs[2], &rs[3], &rs[4], &rs[5], &rs[6], &rs[7], &engine_i);
         /* sscanf writes straight into the instance: hold every value in its range, also after a short string */
         for (int i = 0; i < NUM_GROUPS; i++) inst->level[i] = clampf(inst->level[i], 0, 1);
         float *u[] = { &inst->delay_mix, &inst->delay_time_norm, &inst->delay_fb, &inst->reverb_mix, &inst->reverb_decay,
@@ -2162,6 +1885,7 @@ static void set_param(void *instance, const char *key, const char *val) {
                     if (rs[s] < -1 || rs[s] >= NUM_RHYTHMS) rs[s] = -1;
                     inst->rhythm_slots[s] = rs[s];
                 }
+                inst->engine = n >= 42 && engine_i == 1;
             }
         }
         return;
@@ -2208,6 +1932,7 @@ static const char CHAIN_PARAMS_JSON[] =
   "{\"key\":\"reverb_type\",\"name\":\"Reverb Mode\",\"type\":\"enum\",\"options\":[\"Plate\",\"Spring\",\"Chamber\"]},"
   "{\"key\":\"master_vol\",\"name\":\"M.Volume\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
   "{\"key\":\"density\",\"name\":\"Density\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
+  "{\"key\":\"engine\",\"name\":\"Engine\",\"type\":\"enum\",\"options\":[\"1969\",\"Old\"]},"
   "{\"key\":\"delay_sync\",\"name\":\"Delay Sync\",\"type\":\"enum\",\"options\":[\"Free\",\"Synced\"]},"
   "{\"key\":\"rhythm_1\",\"name\":\"Rhythm 1\",\"type\":\"enum\",\"options\":[\"Off\",\"Waltz\",\"Tango\",\"Polka\",\"Paso Doble\",\"Swing\",\"Slow\",\"Beguine\",\"Cha-Cha\",\"Rumba\",\"Samba\",\"Mambo\",\"Bossa-Nova\",\"Rock\",\"Slow Rock\",\"Shake\",\"R & Blues\"]},"
   "{\"key\":\"rhythm_2\",\"name\":\"Rhythm 2\",\"type\":\"enum\",\"options\":[\"Off\",\"Waltz\",\"Tango\",\"Polka\",\"Paso Doble\",\"Swing\",\"Slow\",\"Beguine\",\"Cha-Cha\",\"Rumba\",\"Samba\",\"Mambo\",\"Bossa-Nova\",\"Rock\",\"Slow Rock\",\"Shake\",\"R & Blues\"]},"
@@ -2290,7 +2015,8 @@ static const char UI_HIERARCHY_JSON[] =
         "{\"key\":\"drift\",\"label\":\"Drift\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
         "{\"key\":\"limiter\",\"label\":\"Limiter\",\"type\":\"enum\",\"options\":[\"Off\",\"On\"]},"
         "{\"key\":\"master_vol\",\"label\":\"M.Volume\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
-        "{\"key\":\"density\",\"label\":\"Density\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01}"
+        "{\"key\":\"density\",\"label\":\"Density\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
+        "{\"key\":\"engine\",\"label\":\"Engine\",\"type\":\"enum\",\"options\":[\"1969\",\"Old\"]}"
       "]"
     "},"
     /* === Rhythms page — 8 enum knobs, each picks an active rhythm pattern */
@@ -2460,6 +2186,7 @@ static int get_param(void *instance, const char *key, char *buf, int buf_len) {
     if (strcmp(key, "reverb_type")  == 0) return snprintf(buf, buf_len, "%s", REVERB_TYPE_OPTS[inst->reverb_type]);
     if (strcmp(key, "master_vol")   == 0) return snprintf(buf, buf_len, "%.4f", inst->master_vol);
     if (strcmp(key, "density")      == 0) return snprintf(buf, buf_len, "%.4f", inst->density);
+    if (strcmp(key, "engine")       == 0) return snprintf(buf, buf_len, "%s", ENGINE_OPTS[inst->engine]);
     if (strcmp(key, "delay_sync")   == 0) return snprintf(buf, buf_len, "%s", DELAY_SYNC_OPTS[inst->delay_sync]);
     if (strncmp(key, "rhythm_", 7) == 0) {
         int slot = atoi(key + 7) - 1;
@@ -2470,7 +2197,7 @@ static int get_param(void *instance, const char *key, char *buf, int buf_len) {
         return snprintf(buf, buf_len, "%s", RHYTHM_OPTS[idx]);
     }
 
-    /* State (serialize) — 41 fields: 32 original + delay_sync + 8 rhythm slots */
+    /* State (serialize): 42 fields: 32 original + delay_sync + 8 rhythm slots + engine */
     if (strcmp(key, "state") == 0) {
         return snprintf(buf, buf_len,
             "%f %f %f %f %f %f %f %f "    /* 8 levels */
@@ -2478,7 +2205,8 @@ static int get_param(void *instance, const char *key, char *buf, int buf_len) {
             "%f %f %f %f %f %f %f %f "    /* 8 attitude */
             "%f %d %f %d %d %d %f %f "    /* 8 general */
             "%d "                          /* delay_sync */
-            "%d %d %d %d %d %d %d %d",    /* 8 rhythm slots */
+            "%d %d %d %d %d %d %d %d "    /* 8 rhythm slots */
+            "%d",                          /* engine */
             inst->level[0], inst->level[1], inst->level[2], inst->level[3],
             inst->level[4], inst->level[5], inst->level[6], inst->level[7],
             inst->delay_mix, inst->delay_time_norm, inst->delay_fb,
@@ -2493,7 +2221,7 @@ static int get_param(void *instance, const char *key, char *buf, int buf_len) {
             inst->delay_sync,
             inst->rhythm_slots[0], inst->rhythm_slots[1], inst->rhythm_slots[2],
             inst->rhythm_slots[3], inst->rhythm_slots[4], inst->rhythm_slots[5],
-            inst->rhythm_slots[6], inst->rhythm_slots[7]);
+            inst->rhythm_slots[6], inst->rhythm_slots[7], inst->engine);
     }
 
     /* Runtime module name — used by Shadow UI for the knob-popup prefix
@@ -2510,16 +2238,8 @@ static int get_param(void *instance, const char *key, char *buf, int buf_len) {
  * ────────────────────────────────────────────────────────────────────────────── */
 
 /* First fields of host_api_v1_t, up to get_bpm */
-typedef struct {
-    uint32_t api_version; int sample_rate, frames_per_block; uint8_t *mapped_memory;
-    int audio_out_offset, audio_in_offset; void (*log)(const char *);
-    int (*midi_send_internal)(const uint8_t *, int); int (*midi_send_external)(const uint8_t *, int);
-    int (*get_clock_status)(void); void *mod_emit_value, *mod_clear_source, *mod_host_ctx;
-    float (*get_bpm)(void);
-} kd_host_t;
-static const kd_host_t *g_host;
 
-static void render_block(void *instance, int16_t *out_lr, int frames) {
+static void render_1969(void *instance, int16_t *out_lr, int frames) {
     kd_inst_t *inst = (kd_inst_t *)instance;
 
     /* === 10 ms knob smoothing (per-block one-pole filter) ===
@@ -2756,6 +2476,36 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
         r = clampf(r, -1.0f, 1.0f);
         out_lr[i * 2]     = (int16_t)(l * 32767.0f);
         out_lr[i * 2 + 1] = (int16_t)(r * 32767.0f);
+    }
+}
+
+/* Empties the 1969 engine a piece at a time after a switch: position in, next position out, -1 when done */
+static int engine_wash(kd_inst_t *inst, int pos, int bytes) {
+    int nd = (int)sizeof inst->delay, nr = (int)sizeof inst->reverb;
+    if (pos < nd) { int n = nd - pos < bytes ? nd - pos : bytes; memset((char *)&inst->delay + pos, 0, n); return pos + n; }
+    pos -= nd;
+    if (pos < nr) { int n = nr - pos < bytes ? nr - pos : bytes; memset((char *)&inst->reverb + pos, 0, n); return nd + pos + n; }
+    delay_init(&inst->delay); reverb_init(&inst->reverb); attitude_init(&inst->attitude); compressor_init(&inst->bus_comp_state);
+    kd_drums_silence(&inst->drums);
+    return -1;
+}
+
+static void render_block(void *instance, int16_t *out_lr, int frames) {
+    kd_inst_t *inst = (kd_inst_t *)instance;
+    for (int at = 0; at < frames; at += BLOCK_SIZE) {
+        int16_t *out = out_lr + 2 * at; int n = frames - at < BLOCK_SIZE ? frames - at : BLOCK_SIZE, leaving = inst->engine != inst->engine_on;
+        if (inst->wash >= 0) inst->wash = inst->engine_on ? engine_wash(inst, inst->wash, 65536) : kdc_wash(inst->classic, inst->wash, 65536);
+        if (inst->engine_on) kdc_render(inst->classic, out, n); else render_1969(inst, out, n);
+        /* A switch takes two blocks: this engine fades out, the other fades in on the same step of the rhythm */
+        if (leaving || inst->fade_in)
+            for (int i = 0; i < n; i++) { float g = (float)i / n; if (leaving) g = inst->fade_in ? 0.0f : 1.0f - g; out[2 * i] = (int16_t)(out[2 * i] * g); out[2 * i + 1] = (int16_t)(out[2 * i + 1] * g); }
+        inst->fade_in = 0;
+        if (leaving) {
+            while (inst->wash >= 0) inst->wash = inst->engine_on ? engine_wash(inst, inst->wash, 1 << 22) : kdc_wash(inst->classic, inst->wash, 1 << 22);
+            if (inst->engine_on) kdc_clock_get(inst->classic, &inst->clock_step, &inst->clock_phase, &inst->midi_clock_pulses);
+            else kdc_clock_set(inst->classic, inst->clock_step, inst->clock_phase, inst->midi_clock_pulses);
+            inst->engine_on = inst->engine; inst->fade_in = 1; inst->wash = 0;
+        }
     }
 }
 

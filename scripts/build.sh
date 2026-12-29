@@ -15,11 +15,11 @@ mkdir -p "$ROOT/dist/$MODULE_ID"
 # Use docker create + cp pattern for Windows MSYS compatibility
 # (the -v mount pattern breaks on MINGW/Git Bash with mangled paths)
 CONTAINER_ID=$(MSYS_NO_PATHCONV=1 docker create -w /build schwung-builder bash -c "
-  dos2unix /build/src/dsp/${MODULE_ID}.c 2>/dev/null || true
+  dos2unix /build/src/dsp/*.c /build/src/dsp/*.h 2>/dev/null || true
   aarch64-linux-gnu-gcc \
     -O2 -shared -fPIC -ffast-math \
     -o /build/dist/${MODULE_ID}/dsp.so \
-    /build/src/dsp/${MODULE_ID}.c \
+    /build/src/dsp/${MODULE_ID}.c /build/src/dsp/kd_classic.c \
     -lm
 ")
 

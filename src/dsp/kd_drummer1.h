@@ -167,6 +167,13 @@ static void kd_drums_init(kd_drums_t *d, double fs) {
     kd_build_out(&d->out, fs);
 }
 
+static void kd_drums_silence(kd_drums_t *d) {
+    for (int i = 0; i < KD_NVOICE; i++) {
+        kd_dvoice_t *v = &d->v[i]; kd_stage_t *all[4] = {&v->st, &v->st2, &v->g_off, &v->bell}; v->run = v->strike = v->mono = v->gate_run = v->bell_run = v->bell_mono = 0; v->x = 0.0f;
+        for (int k = 0; k < 4; k++) { memset(all[k]->w, 0, sizeof all[k]->w); all[k]->be = all[k]->bc = all[k]->d1 = all[k]->d2 = all[k]->vm = 0.0f; }
+    }
+}
+
 /* the snare at full pot is 6 dB over the bass drum: its knob covers the lower part of the pot, so that equal knobs make a balanced kit */
 static double kd_pot(const float lv[KD_NLEVEL], int i) { return lv[KD_VOICES[i].level] * (KD_VOICES[i].gate == KG_SNARE ? 0.4 : 1.0); }
 

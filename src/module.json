@@ -82,7 +82,8 @@
             { "key": "drift",        "label": "Drift",      "type": "float", "min": 0, "max": 1, "default": 0.15, "step": 0.01 },
             { "key": "limiter",      "label": "Limiter",    "type": "enum",  "options": ["Off","On"],   "default": "On" },
             { "key": "master_vol",   "label": "M.Volume",   "type": "float", "min": 0, "max": 1, "default": 0.85, "step": 0.01 },
-            { "key": "density",      "label": "Density",    "type": "float", "min": 0, "max": 1, "default": 1.00, "step": 0.01 }
+            { "key": "density",      "label": "Density",    "type": "float", "min": 0, "max": 1, "default": 1.00, "step": 0.01 },
+            { "key": "engine",       "label": "Engine",     "type": "enum",  "options": ["1969","Old"],  "default": "1969" }
           ]
         },
         "Rhythms": {
@@ -134,6 +135,7 @@
       {"key": "reverb_type",  "name": "Reverb Mode","type": "enum",  "options": ["Plate","Spring","Chamber"]},
       {"key": "master_vol",   "name": "M.Volume",   "type": "float", "min": 0, "max": 1, "step": 0.01},
       {"key": "density",      "name": "Density",    "type": "float", "min": 0, "max": 1, "step": 0.01},
+      {"key": "engine",       "name": "Engine",     "type": "enum",  "options": ["1969","Old"]},
       {"key": "delay_sync",   "name": "Delay Sync", "type": "enum",  "options": ["Free","Synced"]},
       {"key": "rhythm_1", "name": "Rhythm 1", "type": "enum", "options": ["Off","Waltz","Tango","Polka","Paso Doble","Swing","Slow","Beguine","Cha-Cha","Rumba","Samba","Mambo","Bossa-Nova","Rock","Slow Rock","Shake","R & Blues"]},
       {"key": "rhythm_2", "name": "Rhythm 2", "type": "enum", "options": ["Off","Waltz","Tango","Polka","Paso Doble","Swing","Slow","Beguine","Cha-Cha","Rumba","Samba","Mambo","Bossa-Nova","Rock","Slow Rock","Shake","R & Blues"]},
