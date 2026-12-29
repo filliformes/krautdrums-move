@@ -314,6 +314,7 @@ static inline float ladder_process(ladder_t *l, float in, float g, float k) {
 #include "kd_rhythm.h"
 #include "kd_v72.h"
 #include "kd_tape.h"
+#include "kd_emt156.h"
 #include "kd_classic.h"
 #define VOICE_GROUP_BASS    0
 #define VOICE_GROUP_CONGA   1
@@ -598,10 +599,6 @@ typedef struct {                          /* mono up to the phaser: the drums ar
     float    ap_x[4], ap_y[4], ap_x_r[4], ap_y_r[4], lfo_phase;      /* phaser: two units, left and right */
 } attitude_state_t;
 
-typedef struct {
-    float env;       /* envelope follower state (linear, peak detector) */
-    float gain;      /* current applied gain (smoothed) */
-} compressor_state_t;
 
 /* ──────────────────────────────────────────────────────────────────────────────
  * Instance state
@@ -644,7 +641,7 @@ typedef struct {
     float         all_decay;            /* 0..1 → 1.0× to 4.0× decay multiplier */
     delay_state_t delay;
     reverb_state_t reverb;
-    compressor_state_t bus_comp_state;
+    kd_emt156_t    comp;                  /* EMT 156 */
 
     /* === Attitude (Menu 3) — pre-FX studio chain coloration === */
     float         preamp_drive;          /* 0..1 — V72/V76 tube preamp drive */
@@ -776,70 +773,6 @@ static void attitude_process(attitude_state_t *a, float *x, float *l, float *r, 
             l[i] = d + w * phaser_4stage(x[i], phaser_coef_l, a->ap_x, a->ap_y); r[i] = d + w * phaser_4stage(x[i], phaser_coef_r, a->ap_x_r, a->ap_y_r);
         }
     else for (int i = 0; i < n; i++) l[i] = r[i] = x[i];
-}
-
-/* ──────────────────────────────────────────────────────────────────────────────
- * Bus Compressor — EMT 156 / Neumann broadcast limiter character
- *
- * Single-knob macro feedback peak compressor:
- *   - Stereo-linked detection (max of |L|, |R|) for coherent gain reduction
- *   - Slow attack (~8 ms) lets drum transients pass before clamping body
- *   - Medium release (~150 ms) — "lifts" the natural decay of the drums
- *   - Soft 4:1 ratio with auto-makeup gain
- *   - Threshold descends from 0 dB → -12 dB as amount knob rises
- *   - Slight 4kHz emphasis recovers air after compression (transformer trait)
- *
- * The EMT 156 was a transformer-coupled feedback compressor used widely in
- * European broadcast/studio settings. Neumann's PEM 8 / W444STA channel-strip
- * limiters were similar program-dependent peak limiters built into consoles.
- * Both prized for their "musical glue" rather than aggressive pumping.
- * ────────────────────────────────────────────────────────────────────────────── */
-
-/* (compressor_state_t struct moved above kd_inst_t for forward use) */
-
-static void compressor_init(compressor_state_t *c) {
-    c->env  = 0.0f;
-    c->gain = 1.0f;
-}
-
-static inline void compressor_process(compressor_state_t *c,
-                                      float *l, float *r,
-                                      float amount) {
-    if (amount < 0.001f) return;  /* bypass */
-
-    /* Feed-forward peak detection — for drum bus material with transients
-     * in the 0.2..0.5 range, FF is more responsive than FB.                    */
-    float det = fmaxf(fabsf(*l), fabsf(*r));
-
-    /* Sub-millisecond attack range, slow release for "broadcast limiter" pump */
-    float attack_ms     = 1.0f - amount * 0.95f;       /* 1.0 .. 0.05 ms */
-    float attack_coef   = 1.0f - expf(-1.0f / (attack_ms * 0.001f * SAMPLE_RATE));
-    const float release_coef = 0.000151f;              /* 150 ms */
-    float coef = (det > c->env) ? attack_coef : release_coef;
-    c->env += coef * (det - c->env) + DENORM_EPS;
-
-    /* Hard peak limiter (∞:1 ratio) + amount-scaled makeup. This is the EMT
-     * 156 / Neumann broadcast-limiter character: anything above threshold is
-     * clamped to threshold, then a global makeup boost pumps everything back
-     * up. Quiet sections get boosted (knob effect audible at all levels),
-     * loud transients get crushed (pumping = the comp signature).
-     *
-     *   threshold sweep: 0.40 → 0.02  (heavy comp at 100%)
-     *   makeup        : 1× → 4×       (+12 dB at 100% — restores loudness)    */
-    float threshold = 0.40f - amount * 0.38f;
-    float makeup    = 1.0f + amount * 3.0f;
-
-    float target_gain = makeup;          /* boost applied even when below threshold */
-    if (c->env > threshold) {
-        target_gain = (threshold / c->env) * makeup;
-    }
-
-    /* Faster gain smoothing so attack actually reaches the limiter target
-     * (~0.1 ms time const at coef=0.2). */
-    c->gain += 0.2f * (target_gain - c->gain);
-
-    *l *= c->gain;
-    *r *= c->gain;
 }
 
 /* ──────────────────────────────────────────────────────────────────────────────
@@ -1469,7 +1402,7 @@ static void *create_instance(const char *module_dir, const char *json_defaults) 
     attitude_init(&inst->attitude);
     kd_v72_set(&inst->attitude.v72, inst->preamp_drive, 1);
     kd_a80_set(&inst->attitude.a80, inst->tape_amount, 1);
-    compressor_init(&inst->bus_comp_state);
+    kd_emt156_init(&inst->comp, SAMPLE_RATE);
 
     update_clock_inc(inst);
 
@@ -2275,15 +2208,11 @@ static void render_1969(void *instance, int16_t *out_lr, int frames) {
 
     float left[BLOCK_SIZE], right[BLOCK_SIZE];
     attitude_process(&inst->attitude, drums, left, right, frames, ladder_g, ladder_k, phaser_coef_l, phaser_coef_r, phaser_wet);
+    kd_emt156_set(&inst->comp, inst->bus_comp_s, 0.0f, 0);
+    kd_emt156_process(&inst->comp, left, right, frames);
 
     for (int i = 0; i < frames; i++) {
-        float att_l = left[i], att_r = right[i];
-
-        /* === Bus Compressor (EMT 156 / Neumann broadcast limiter macro) === */
-        compressor_process(&inst->bus_comp_state, &att_l, &att_r, inst->bus_comp_s);
-
-        float dry_l = att_l;
-        float dry_r = att_r;
+        float dry_l = left[i], dry_r = right[i];
 
         /* === Delay (insert: linear dry/wet crossfade) === */
         float dly_l = 0.0f, dly_r = 0.0f;
@@ -2328,7 +2257,7 @@ static int engine_wash(kd_inst_t *inst, int pos, int bytes) {
     if (pos < nd) { int n = nd - pos < bytes ? nd - pos : bytes; memset((char *)&inst->delay + pos, 0, n); return pos + n; }
     pos -= nd;
     if (pos < nr) { int n = nr - pos < bytes ? nr - pos : bytes; memset((char *)&inst->reverb + pos, 0, n); return nd + pos + n; }
-    delay_init(&inst->delay); reverb_init(&inst->reverb); attitude_init(&inst->attitude); compressor_init(&inst->bus_comp_state);
+    delay_init(&inst->delay); reverb_init(&inst->reverb); attitude_init(&inst->attitude); kd_emt156_init(&inst->comp, SAMPLE_RATE);
     kd_drums_silence(&inst->drums);
     return -1;
 }
