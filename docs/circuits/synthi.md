@@ -181,14 +181,14 @@ y = 2m - y;   return S(m3)
 ### 5.4 The two knobs
 
 **Cutoff** is the ring frequency, as on the EMS dial (set with the filter singing). At low resonance the -3 dB point is at **0.66 of it**; today's code puts it near 0.9. So a saved set with Cutoff under 8000 gets
-darker by about half an octave. *For Vincent to choose:* the true dial, or `F = fc * (1.4 - 0.4 r)`, which keeps today's brightness at low Reso and today's pitch at high Reso.
+darker by about half an octave. *For the author to choose:* the true dial, or `F = fc * (1.4 - 0.4 r)`, which keeps today's brightness at low Reso and today's pitch at high Reso.
 
 **Cutoff at its maximum (15000, the default).** The real knob ends between 12 and 29 kHz, and a control voltage pushes the board to 45 kHz. Taking 15000 as "opened by a control voltage", F = 40 kHz, gives a filter that does what the open machine does
 and stays close to the saved sets: against today's default the difference is under 0.7 dB up to 8 kHz and under 0.9 dB up to 16 kHz (today's has a small rise of 1.3 dB at 10 to 12 kHz that comes from its unit delay). Do not bypass
 the filter at maximum: its clip and its second harmonic (-40 dB at level 1.0) belong to the sound.
 
 **Reso.** Response at 0 is taken as r = 0.1975, today's Reso 0.20 (section 7, point 1). Below 0.20 the machine has nothing left; the recipe holds the filter there and only keeps today's level law. Up to 1.0 the share is today's (0.9875 at the end), so no saved set starts
-to whistle. *For Vincent to choose:* let the last 5 % run to r = 1.3. It then sings, about 1.3 Vpp, -20 dBFS peak.
+to whistle. *For the author to choose:* let the last 5 % run to r = 1.3. It then sings, about 1.3 Vpp, -20 dBFS peak.
 
 **Level.** Go keeps today's bass level at the default (-4.9 dB). It then falls 12.9 dB to the end of the knob, 4 dB more than today.
 

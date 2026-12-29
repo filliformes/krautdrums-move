@@ -6,7 +6,7 @@
  * KrautDrums — 16-voice tonal drum machine for Ableton Move
  * Modeled on the 1969 Elka Drummer One.
  *
- * Author:  Vincent Filliforme
+ * Author:  Filliformes
  * License: MIT
  *
  * Architecture:
@@ -455,7 +455,7 @@ static int note_to_rhythm_idx(int note) {
  * Voice slot indices in patterns:
  *   0=Bass  1=Conga  2=Tom1  3=Tom2  4=Claves  5=Snare  6=ShortCym  7=LongCym  8=CowBell
  *
- * NOTE: These are starting-point grooves. Vincent should tune the velocities and
+ * NOTE: These are starting-point grooves. To tune: the velocities and
  * step counts by ear against the original Drummer One reference recordings.
  * ────────────────────────────────────────────────────────────────────────────── */
 
@@ -1130,7 +1130,7 @@ static void voice_retune(kd_inst_t *inst, int i) {
  *      behaviour of the bridged-T circuit's RC discharge.
  * See pichenettes/eurorack/plaits/dsp/drums/analog_bass_drum.h for the canonical
  * implementation. The asymmetric diode + self-FM gives the diode-starve
- * frequency drift Vincent's design spec calls for, naturally.                   */
+ * frequency drift the design spec calls for, naturally.                   */
 static inline float voice_diode(float x) {
     if (x >= 0.0f) return x;
     x *= 2.0f;
