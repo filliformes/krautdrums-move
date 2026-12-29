@@ -28,6 +28,7 @@
 #define NUM_RHYTHMS       16
 #define RHYTHM_CYCLE      96    /* common multiple of the 12- and 16-step counts, and of the old engine's patterns */
 #define ECHO_RING         196608     /* tape memory, 4.46 s: a whole note (1/1) at 60 BPM is 4 s */
+#define OUT_1969          0.38f  /* brings the 1969 engine to the loudness of the old one, over the 16 rhythms */
 #define NUM_RHYTHM_OPTS   17    /* Off + 16 rhythm patterns */
 #define NUM_RHYTHM_SLOTS  8     /* simultaneous rhythm channels on Rhythms page */
 
@@ -826,10 +827,17 @@ static inline int knob_to_div_idx(float norm) {
     if (idx >= NUM_DIVISIONS) idx = NUM_DIVISIONS - 1;
     return idx;
 }
+/* "nan" and "inf" read as numbers and pass every range check: a text that holds one is refused, for both engines */
+static int holds_nan(const char *t) {
+    for (; *t; t++) { int a = t[0] | 32, b = a ? t[1] | 32 : 0, c = t[1] ? t[2] | 32 : 0; if ((a == 'n' && b == 'a' && c == 'n') || (a == 'i' && b == 'n' && c == 'f')) return 1; }
+    return 0;
+}
+
 static void set_param(void *instance, const char *key, const char *val) {
     kd_inst_t *inst = (kd_inst_t *)instance;
     if (!key || !val) return;
 
+    if (holds_nan(val)) return;
     if (strcmp(key, "engine") == 0) { inst->engine = parse_enum(val, ENGINE_OPTS, 2); return; }
     int mo = machine_opt(key);
     if (mo >= 0) {
@@ -1446,7 +1454,7 @@ static void render_1969(void *instance, int16_t *out_lr, int frames) {
     reverb_process(&inst->reverb, inst->reverb_type, inst->reverb_decay_s, inst->reverb_tone_s, inst->reverb_mix_s, left, right, frames);
 
     for (int i = 0; i < frames; i++) {
-        float l = left[i] * inst->master_vol_s, r = right[i] * inst->master_vol_s;
+        float l = left[i] * inst->master_vol_s * OUT_1969, r = right[i] * inst->master_vol_s * OUT_1969;
 
         /* === Limiter (gentle soft-clip) === */
         if (inst->limiter_on) {

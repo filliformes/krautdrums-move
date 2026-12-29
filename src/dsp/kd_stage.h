@@ -52,7 +52,7 @@ static inline float kd_expf(float x) {                         /* relative error
     if (x > 60.0f) x = 60.0f;
     float t = x * 1.44269504f, fl = floorf(t), f = t - fl;
     float p = 1.0f + f * (0.693147180f + f * (0.240226507f + f * (0.0555041087f + f * (0.00961812911f + f * (0.00133335581f + f * 0.000154035304f)))));
-    union { float f; int32_t i; } u; u.f = p; u.i += (int32_t)fl << 23; return u.f;
+    union { float f; int32_t i; } u; u.f = p; u.i += (int32_t)((uint32_t)(int32_t)fl << 23); return u.f;
 }
 
 /* invert the n x n matrix a in place; returns 0 when singular */

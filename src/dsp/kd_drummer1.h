@@ -71,7 +71,8 @@ static const kd_voice_def_t KD_VOICES[KD_NVOICE] = {
     {KT_BASS, -1, 0, 0, 1.19f, 1.0f},  {KT_TOM2, -1, 0, 3, 0.484f, 1.0f}, {KT_CONGA, -1, 0, 1, 0.685f, 1.0f}, {KT_CLAVES, -1, 0, 4, 0.789f, 1.0f},
     {KT_SNARE, KG_SNARE, 0, 5, 0.877f, 0.8f}, {-1, KG_LONG, 0, 7, 1.0f, 0.42f}, {-1, -1, 1, 6, 0.838f, 1.0f},
 };
-static const double KD_RMIX[KD_NVOICE] = {82e3, 470e3, 220e3, 220e3, 8e6, 150e3, 68e3, 150e3, 220e3, 82e3, 220e3, 470e3, 8e6, 150e3, 150e3, 220e3};
+/* mixing resistors. Claves: the drawing reads 8 M, 3 M is as likely and puts them level with the toms */
+static const double KD_RMIX[KD_NVOICE] = {82e3, 470e3, 220e3, 220e3, 3e6, 150e3, 68e3, 150e3, 220e3, 82e3, 220e3, 470e3, 3e6, 150e3, 150e3, 220e3};
 
 /* ---- running state ----------------------------------------------------------------------------------------------- */
 typedef struct {
@@ -180,14 +181,16 @@ static void kd_drums_silence(kd_drums_t *d) {
     }
 }
 
-/* the snare at full pot is 6 dB over the bass drum: its knob covers the lower part of the pot, so that equal knobs make a balanced kit */
-static double kd_pot(const float lv[KD_NLEVEL], int i) { return lv[KD_VOICES[i].level] * (KD_VOICES[i].gate == KG_SNARE ? 0.4 : 1.0); }
+/* With its nine pots equal the machine buries claves, cow bell and toms under bass, snare and cymbals: its player set them by ear.
+ * These factors do that once, so that the module's knobs give a balanced kit where they stand by default. Bass drum = 1 [choice] */
+static const float KD_BALANCE[KD_NVOICE] = {1.0f, 1.5f, 2.6f, 3.6f, 6.5f, 0.42f, 0.70f, 0.70f, 8.5f, 1.25f, 5.0f, 1.8f, 8.0f, 0.42f, 0.70f, 7.5f};
+static double kd_pot(const float lv[KD_NLEVEL], int i) { return lv[KD_VOICES[i].level]; }
 
 /* the eight level knobs, 0..1, as the 50k pots: every pot loads the others a little through the mixing resistors */
 static void kd_drums_levels(kd_drums_t *d, const float lv[KD_NLEVEL], int snap) {
     double g[KD_NVOICE], sum = 1.0 / 430e3;                                /* input of the follower */
     for (int i = 0; i < KD_NVOICE; i++) { double k = kd_pot(lv, i); g[i] = 1.0 / (KD_RMIX[i] + k * (1 - k) * 50e3); if (i < 9) sum += g[i]; }
-    for (int i = 0; i < KD_NVOICE; i++) { d->mix_t[i] = (float)(kd_pot(lv, i) * g[i] / sum); if (snap) d->mix[i] = d->mix_t[i]; }
+    for (int i = 0; i < KD_NVOICE; i++) { d->mix_t[i] = (float)(kd_pot(lv, i) * g[i] / sum) * KD_BALANCE[i]; if (snap) d->mix[i] = d->mix_t[i]; }
 }
 
 /* pitch = drift of the capacitors, 1.0 = none. times = All Decay, 1 to 16 */

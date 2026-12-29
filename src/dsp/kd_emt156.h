@@ -27,7 +27,7 @@ static inline __attribute__((always_inline)) float kd_emt_exp2(float x) {       
     return u.f * (1.0f + f * (0.69315308f + f * (0.24015361f + f * (0.05582631f + f * (0.00898934f + f * 0.00187757f)))));
 }
 static inline __attribute__((always_inline)) float kd_emt_ln(float x) {             /* x > 0, error 2e-6 */
-    union { float f; int32_t i; } u; u.f = x; int e = ((u.i - 0x3f3504f3) >> 23); u.i -= e << 23; float t = (u.f - 1.0f) / (u.f + 1.0f), t2 = t * t;
+    union { float f; int32_t i; } u; u.f = x; int e = ((u.i - 0x3f3504f3) >> 23); u.i -= (int32_t)((uint32_t)e << 23); float t = (u.f - 1.0f) / (u.f + 1.0f), t2 = t * t;
     return 0.6931472f * (float)e + 2.0f * t * (1.0f + t2 * (0.33333333f + t2 * (0.2f + t2 * 0.1470f)));
 }
 static inline __attribute__((always_inline)) float kd_emt_clamp(float x, float a, float b) { return x < a ? a : x > b ? b : x; }
