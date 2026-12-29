@@ -125,7 +125,7 @@ sc = 1 / (1 + 2.26e-9 * F * (1630 + 18033 Rf / (18033 + Rf)))
 Rq = clamp(Rf, 337, 2600);  q = 6.75 * 18033/(18033+Rq) * Rq/1011
 cg = 0.0258 * q;   cx = 0.41 * Rq/(Rq+18033) * q
 wc = 1 / (44100 * (18033 + Rf) * 100e-6);   kd = 107 - k
-Go = 0.994 ;  for Reso < 0.2: Go = 0.994 * 1.774 / (1 + 3.87 * Reso)
+Go = 0.994 ;  for Reso < 0.2: Go = 0.994 * (1 + 17.8 * Reso) / 4.56      (corrected by measurement: holds the loudness; the first law, 1.774 / (1 + 3.87 * Reso), did not)
 ```
 
 Constants from parts: 9.8218 = threshold of section 2; 107 = 74.5 x 1.752 x 0.82; 0.9337 = 0.97333 x (1 - 0.202^2); 2.26e-9 = 1.17e-7 A/Hz / (2 x 500 x 2 Vt); 6.75 V = 74.5 x 2 n Vt, the output volts per unit of y;

@@ -1,253 +1,229 @@
 # KrautDrums
 
-> **A 16-voice tonal drum machine for [Ableton Move](https://www.ableton.com/move/), modeled on the 1969 Elka Drummer One.**
+> **A 16-voice drum machine for [Ableton Move](https://www.ableton.com/move/), modelled on the 1969 Elka Drummer One.**
 
-The Elka Drummer One is the Italian preset-rhythm box that haunted half of 1970s Krautrock — Cluster's *Zuckerzeit*, Harmonia, Roedelius solo records, early Kraftwerk, Tangerine Dream and Popol Vuh's quieter moments. Its sound is the bridged-T resonator: each "drum" is a passive notch network kicked into self-oscillation by a trigger transistor, then diode-clamped as it decays.
+The Elka Drummer One is an Italian preset rhythm box. KrautDrums puts its drum circuit on the Move, with studio machines of that time behind it.
 
-KrautDrums brings that sound to the Move, with the studio chain that those records were printed through: V72 preamps, Studer A80 tape, EMT 140 plate reverb, Maestro Echoplex echo, MXR Phase 90, EMS Synthi-style diode-ladder filter, EMT 156 broadcast limiter.
-
-Built for the [Schwung](https://github.com/charlesvestal/schwung) framework (API v2).
+Built for the [Schwung](https://github.com/charlesvestal/schwung) framework (plugin API v2).
 
 ---
 
-## Features at a glance
+## Two engines
 
-- **16 always-allocated voices** — 9 original Drummer One voices + 7 hand-tuned variations
-- **Bridged-T resonator DSP**, voice frequencies derived from schematic + SPICE analysis
-- **Plaits-style shaped trigger excitation** — 1 ms diode-clipped pulse + 6 ms FM pulse, with diode-starve frequency drift coupled to the envelope (so kicks pitch-bend down as they decay, like the real circuit)
-- **16 Drummer One rhythm patterns**, with **8 simultaneous rhythm slots** for OR-merged multi-pattern grooves
-- **Attitude pre-FX studio chain**: V72 transformer + V72 tube + Studer A80 tape + head-bump + EQ + Synthi diode-ladder LPF + Phase 90 phaser
-- **Multi-mode delay**: Maestro Echoplex EP-3, Binson Echorec, Roland RE-201 (with the famous RE-201 self-oscillation)
-- **Multi-mode reverb**: EMT 140 (Dattorro figure-8 plate), AKG BX20 (Parker dispersive spring), Conny Plank–style live chamber
-- **Tempo sync** for the delay — 12 tempo divisions, host-clock or free
-- **EMT 156-style bus compressor** with hard-limit + makeup pump
-- **3-layer analog drift** (slow walk + per-trigger Gaussian + per-resonator independent)
-- **10 ms smoothing** on all 19 audio-rate knob parameters (no zipper noise on automation)
+The **Engine** entry on the General menu picks the instrument.
+
+| Engine | What it is |
+|---|---|
+| `1969` (default) | Modelled from the schematics and documents of the machines |
+| `Old` | The whole previous instrument, bit-identical |
+
+A set saved before the switch existed opens on `Old`, so it keeps its sound. The two engines share the pads and the controls. The Echo and Studio pages act on `1969` only.
+
+Unless it says otherwise, this page describes `1969`.
+
+## What is modelled
+
+| Part | Machine | Modelled from |
+|---|---|---|
+| Drums, output stage, rhythms | Elka Drummer One | schematic of 1969 |
+| Drive | Telefunken V72 preamp | schematic |
+| Tape | Studer A80 | circuit diagrams and manuals |
+| Cutoff, Reso | EMS Synthi filter | service manual |
+| Phaser | MXR Phase 90 | published papers and public diagrams |
+| Bus Comp | EMT 156 compressor-limiter | manual and diagram |
+| Delay: Tape | Maestro Echoplex EP-3 | schematic |
+| Delay: Magnetic | Binson Echorec 2 | redrawn schematics and data |
+| Delay: Space | Roland RE-201 | service manual |
+| Reverb: Plate | EMT 140 | published curves, papers and manual (amplifier circuit) |
+| Reverb: Spring | AKG BX 20 | service manual and patents |
+| Reverb: Chamber | echo chamber | published rules of the time. The room is our design |
+
+Each machine has a page in [`docs/circuits`](docs/circuits) with its sources, what is modelled, and what is uncertain. No schematic or manual is distributed here.
+
+A model from a document is not a recording of a real unit. Real units differ, and some values are our choice.
 
 ---
 
 ## Voices
 
-| # | Voice | f₀ | Q | Decay | Notes |
-|---|---|---|---|---|---|
-| 0 | Bass-drum | 71.6 Hz | 8 | 250 ms | Schematic-confirmed anchor |
-| 1 | Conga | 103 Hz | 12 | 200 ms | |
-| 2 | Tom 1 | 228 Hz | 10 | 250 ms | Low tom |
-| 3 | Tom 2 | 350 Hz | 10 | 260 ms | Mid tom |
-| 4 | Claves | 2 210 Hz | 25 | 30 ms | |
-| 5 | Snare | 193 + 310 Hz | 6, 8 | 220 ms | Stacked resonators |
-| 6 | Short cymbal | 4 074 + 5 400 Hz | 30, 25 | 90 ms | |
-| 7 | Long cymbal | 3 461 + 4 900 Hz | 35, 30 | 1 200 ms | |
-| 8 | Cow bell | 536 + 800 Hz | 18, 18 | 350 ms | TR-808-style 540 + 800 pair |
-| 9 | Bass-drum 2 | 60 Hz | 6 | 180 ms | Tighter / shorter kick |
-| 10 | Tom 3 | 723 Hz | 11 | 220 ms | High tom |
-| 11 | Conga 2 | 150 Hz | 14 | 180 ms | Higher conga |
-| 12 | Claves 2 | 2 800 Hz | 28 | 25 ms | Brighter clave |
-| 13 | Snare 2 | 220 + 360 Hz | 7, 9 | 200 ms | Cracker variant |
-| 14 | Middle cymbal | 3 700 + 5 100 Hz | 32, 28 | 500 ms | Between Short and Long |
-| 15 | Cow Bell 2 | 640 + 880 Hz | 18, 18 | 320 ms | Higher cowbell |
+Nine drums come from the machine. Seven more are the same circuits with other capacitor values.
 
-Voice frequencies were derived from analysis of the 1969 schematic. The Bass-drum is the only voice with f₀ confirmed against a SPICE simulation of the original circuit; the others are formula-extrapolated from the bridged-T notch frequency `f = 1 / (2π·√(R_b·R_t·C_1·C_2))` against schematic values, and were ear-tuned against AnalogAudio1 / OSL004 sample packs.
+| # | Voice | How it makes sound | Level knob |
+|---|---|---|---|
+| 0 | Bass drum | phase-shift oscillator, about 55 Hz | Bass |
+| 1 | Conga | phase-shift oscillator, about 97 Hz | Conga |
+| 2 | Tom 1 | phase-shift oscillator, about 235 Hz | Tom 1 |
+| 3 | Tom 2 | phase-shift oscillator, about 290 Hz | Tom 2 |
+| 4 | Claves | phase-shift oscillator, about 2295 Hz | Claves |
+| 5 | Snare | oscillator (319 to 347 Hz) and noise | Snare |
+| 6 | Short cymbal | noise through a gate | Cymbals |
+| 7 | Long cymbal | noise through a longer gate | Cymbals |
+| 8 | Cow bell | two oscillators (1178 and 293 Hz) behind a gate | Cow Bell |
+| 9 | Bass drum 2 | lower bass drum | Bass |
+| 10 | Tom 3 | high tom, made from Tom 2 | Tom 2 |
+| 11 | Conga 2 | higher conga | Conga |
+| 12 | Claves 2 | higher claves | Claves |
+| 13 | Snare 2 | higher and shorter snare | Snare |
+| 14 | Middle cymbal | long cymbal, shortened | Cymbals |
+| 15 | Cow Bell 2 | higher cow bell | Cow Bell |
 
-Per-voice `fm_amount` (attack chirp depth) is intentionally kept small (0.02–0.08), matching the actual Drummer One's behaviour — it has no separate pitch-envelope generator like the TR-808. The chirp comes entirely from diode coupling. Per-voice `drift_amt` (diode-starve drift coefficient) is 0.005 for cymbals/claves up to 0.07 for Bass-drum 2.
+- A tuned drum is a one-transistor oscillator set just under the point where it would sing by itself. A hit makes it ring. The pitch glides a little on loud hits, as in the circuit.
+- One noise source feeds the snare and both cymbals. A snare hit takes some noise away from the cymbals.
+- All drums go through one output transistor, which bends on a full kit.
 
 ---
 
-## Pad layout — Move Drum Kit template
-
-KrautDrums is designed for the Move's Drum Kit template, which numbers pads as two 4×4 blocks:
+## Pad layout (Move Drum Kit template)
 
 ```
-ROW 4 (top):    [48][49][50][51] [64][65][66][67]    notes 48-51 + 64-67
+ROW 4 (top):    [48][49][50][51] [64][65][66][67]
 ROW 3:          [44][45][46][47] [60][61][62][63]
 ROW 2:          [40][41][42][43] [56][57][58][59]
 ROW 1 (bot):    [36][37][38][39] [52][53][54][55]
-                ←─── LEFT 16 ────→ ←─── RIGHT 16 ───→
-                  VOICE TRIGGERS    RHYTHM TOGGLES
+                    LEFT 16          RIGHT 16
+                  DRUM TRIGGERS    RHYTHM TOGGLES
 ```
 
-### Left 16 pads — voice triggers (momentary, velocity-sensitive)
+**Left pads** (notes 36 to 51) play voices 0 to 15, in the order of the table above. Velocity changes the strength of the hit over about 10 dB.
 
-Notes 36–51 trigger voices 0–15 (panel order: Bass-drum, Conga, Tom 1, Tom 2, Claves, Snare, Short cym, Long cym, Cow Bell, Bass 2, Tom 3, Conga 2, Claves 2, Snare 2, Mid cym, Cow Bell 2).
-
-### Right 16 pads — rhythm pattern toggles (latching, slot-managed)
-
-Notes 52–67 toggle the 16 Drummer One rhythms:
+**Right pads** (notes 52 to 67) switch the 16 rhythms on and off:
 
 ```
-Top row:  64=Rock      65=Slow Rock  66=Shake     67=R&Blues
+Top row:  64=Rock      65=Slow Rock  66=Shake     67=R & Blues
 Row 3:    60=Rumba     61=Samba      62=Mambo     63=Bossa-Nova
 Row 2:    56=Swing     57=Slow       58=Beguine   59=Cha-Cha
 Bot row:  52=Waltz     53=Tango      54=Polka     55=Paso Doble
 ```
 
-Pressing a right pad assigns its rhythm to the first free **rhythm slot** (up to 8 simultaneous). Pressing it again removes it. Slots are visible and editable on the Rhythms menu page.
+A press puts the rhythm in the first free slot of the Rhythms page. A second press removes it. There are 8 slots.
+
+## Rhythms
+
+The 16 rhythms are the machine's own, read from its diode matrix.
+
+- All hits are equally loud. There is no accent and no swing.
+- Waltz and Slow Rock count 12 steps. With either one on, every other rhythm counts 12 steps too.
+- Rhythms played together add up. Some buttons also share wires, so a combination can have extra hits, as on the machine.
+- The drawing has a gap on the Polka and Tango line. We chose the most likely wiring.
 
 ---
 
 ## Menus
 
-Navigate with the jog wheel. The plugin appears as **"KrautDrums"** in the picker; in-menu knob popups prefix with **"KD"**.
+Turn the jog wheel to choose a page. Knob popups are prefixed with **KD**.
 
-### Page 1 — Kraut (voice family levels)
+### Kraut
 
-8 knobs covering the 9 voice families. Cymbals (Short + Long + Middle) share knob 8.
+Eight level knobs, 0 to 1: Bass, Conga, Tom 1, Tom 2, Claves, Snare, Cow Bell, Cymbals. They work like the machine's level pots.
 
-### Page 2 — FX (insert effects, true linear crossfade)
+### FX
 
-| Knob | Param | Range / behaviour |
+| Knob | Param | What it does |
 |---|---|---|
-| 1 | Delay Mix | 0–100% (0% = bypass, 50% = 50/50 dry/wet, 100% = full wet) |
-| 2 | Delay Time | 10–1000 ms exponential (free) or 1/64–1/1 tempo divisions (synced) |
-| 3 | Delay Fdbk | 0–95% (capped by per-voicing fb_cap; RE-201 goes to 105% for self-oscillation) |
-| 4 | Reverb Mix | 0–100% linear xfade |
-| 5 | Reverb Dcy | 0–100% (decay range 0.10–0.95 cross-feedback gain — short room to long EMT plate) |
-| 6 | Reverb Tone | 0–100% (dark → bright damping LPF in tail) |
-| 7 | Bus Comp | 0–100% (hard limit + amount-scaled makeup, see below) |
-| 8 | All Decay | 0–100% (scales BPF Q from 1× to 16× → drone/wash textures) |
+| 1 | Delay Mix | dry to echo crossfade |
+| 2 | Delay Time | 10 ms to 1 s, or 1/64 to 1/1 when synced |
+| 3 | Delay Fdbk | the feedback control of the chosen machine. The top runs away |
+| 4 | Reverb Mix | dry to reverb crossfade |
+| 5 | Reverb Dcy | Plate: damping plate. Spring: decay remote. Chamber: absorbent in the room |
+| 6 | Reverb Tone | Plate: bass cut. Spring: capacitors the manual allows to change. Chamber: send high-pass |
+| 7 | Bus Comp | 0 is bypass. Middle is the manual's setting for popular music |
+| 8 | All Decay | rings 1 to 16 times longer |
 
-**Menu-only on FX page:** Delay Sync, Delay Type, Reverb Mode.
+Menu only: **Delay Sync** (Free, Synced), **Delay Type** (Tape, Magnetic, Space), **Reverb Mode** (Plate, Spring, Chamber).
 
-### Page 3 — Attitude (pre-FX studio chain)
+### Attitude
 
-Stereo signal flow:
-`in → V72 transformer (HP-coupled tanh) → V72 tube saturation (asym tanh) → A80 tape saturation (cubic clip) → A80 head-bump (peaking @120Hz, gain ∝ Tape) → A80 HF rolloff (18 → 5 kHz with Tape) → HPF → Body shelf → Air shelf → Synthi diode-ladder LPF → Phase 90 phaser → out`
+The chain before the effects. It is mono up to the phaser.
 
-| Knob | Param |
-|---|---|
-| 1 | Drive (V72 stage 1× – 6×) |
-| 2 | Tape (A80 drive + head-bump + HF rolloff) |
-| 3 | HPF (30 – 500 Hz Butterworth) |
-| 4 | Body (±6 dB low shelf @ 80 Hz) |
-| 5 | Air (±6 dB high shelf @ 6 kHz) |
-| 6 | Cutoff (100 Hz – 15 kHz diode-ladder LPF) |
-| 7 | Reso (ladder feedback k = 0…3.95) |
-| 8 | Phaser (one knob: log rate 0.05 → 0.6 Hz **and** depth + wet, so it speeds up as it deepens) |
+| Knob | Param | What it does |
+|---|---|---|
+| 1 | Drive | level into the V72, 0 to +30 dB. Loudness is held |
+| 2 | Tape | record level on the A80, 0 to +24 dB. Loudness is held |
+| 3 | HPF | 30 to 500 Hz |
+| 4 | Body | low shelf at 80 Hz, -6 to +6 dB |
+| 5 | Air | high shelf at 6 kHz, -6 to +6 dB |
+| 6 | Cutoff | Synthi filter, 100 to 15000 |
+| 7 | Reso | filter resonance. 0.20 is the machine's minimum setting |
+| 8 | Phaser | two Phase 90: mix and speed (0.05 to 0.6 Hz) |
 
-### Page 4 — General
+HPF, Body and Air are plain EQ, not a model of a machine.
 
-Tempo, Tempo Mode, Drift, Limiter, M.Volume, Density. (Delay Type / Reverb Mode moved to the FX menu.)
+### General
 
-### Page 5 — Rhythms (NEW)
+| Param | Range | Default |
+|---|---|---|
+| Tempo | 60 to 200 | 120 |
+| Tempo Mode | Free, Sync (MIDI clock) | Sync |
+| Drift | 0 to 1: capacitors move a little on every hit | 0.15 |
+| Limiter | Off, On (soft clip at the output) | On |
+| M.Volume | 0 to 1 | 0.85 |
+| Density | 0 to 1: chance that a rhythm hit plays | 1 |
+| Engine (menu only) | 1969, Old | 1969 |
 
-8 enum knobs. Each picks a rhythm from the 17-option list (Off + 16 patterns). The sequencer ORs all non-Off slots — duplicates are merged into one trigger stream. Right pads stay in sync: pressing a pad places its rhythm in the first free slot, or clears it if already present.
+### Rhythms
 
----
+Eight slots. Each holds Off or one of the 16 rhythms.
 
-## DSP highlights
+### Echo
 
-### Voice excitation (Plaits-style shaped trigger pulse)
+Controls that the echo machines have.
 
-A clean impulse delta sounds like a test tone. Real bridged-T resonators are excited by a shaped pulse with edge content. Reference: Émilie Gillet's `analog_bass_drum.h` in [Plaits](https://github.com/pichenettes/eurorack).
+| Param | Values | Machine |
+|---|---|---|
+| Motor | Real (time glides), Quick (lands fast) | all three |
+| RE Heads | 1+2+3, 3, 2, 1, 2+3, 1+2, 1+3 | RE-201 |
+| RE Bass, RE Treble | 0 to 1 | RE-201 tone, on the echo only |
+| Drum Heads | 12 positions, from 1 to All | Echorec |
+| Drum Tone | Low, Mid, High | Echorec |
+| EP Body | 0 to 1 | EP-3 record trimmer |
+| EP Preamp | Off, On | EP-3 input stage on the dry sound too |
 
-Each trigger sets up two state machines:
+### Studio
 
-1. **Hard pulse** — 44 samples (1 ms) at `pulse_height` (3..10, velocity-scaled), with a falling-edge contribution on the last sample, followed by a ~0.2 ms RC tail.
-2. **FM pulse** — 264 samples (6 ms) modulates the resonator centre frequency by `fm_amount × 1.7` of its own value.
-
-The per-sample exciter is built as:
-```
-pulse_lp += (1/5) · (pulse − pulse_lp)             // 0.1 ms LPF
-exciter = voice_diode((pulse − pulse_lp) + pulse × 0.044)
-fm = fm_pulse_lp × 1.7 × VOICES[v].fm_amount
-in = exciter − retrig_pulse × 0.2    // fm moves the resonator centre frequency
-```
-
-`voice_diode(x)` is asymmetric: positive values pass linearly, negative values pass through `0.7·(2x)/(1+|2x|)`. This adds the 2nd-harmonic content that a real bridged-T circuit's trigger transistor produces.
-
-### Diode-starve frequency drift
-
-Real bridged-T circuits use diodes in the feedback path; their forward voltage drops with current, so the resonator's centre frequency drifts down as the envelope decays. Modeled per-block:
-
-```
-f_eff = f0_trig × (1 − drift_amt × (1 − env))
-biquad_set_bpf(&res, f_eff, Q, SAMPLE_RATE)
-```
-
-`f0_trig` carries the per-trigger Gaussian jitter, so multi-resonator voices stay independently inharmonic across triggers.
-
-### All Decay → drone/wash
-
-The audible decay of each voice is limited by the BPF ring time (τ = Q/(π·f₀)). To extend voices into pads, **the All Decay knob scales Q from 1× to 16×**. At max:
-
-- Bass-drum: Q goes 8 → 128, τ from 35 ms → 567 ms (60 dB ≈ 3.9 s)
-- Long Cym: Q goes 35 → 560, τ from 3.2 ms → 51 ms (60 dB ≈ 352 ms)
-
-The intended side effect at high Q is that drum hits soften into pitched "pings" — exactly the drone/wash texture described in the original design.
-
-### Delay voicings
-
-| Voicing | Taps | Wow shape | Sat. | fb_cap | Wet head-bump |
-|---|---|---|---|---|---|
-| **Tape** (EP-3) | 1 | Sine ~0.7 Hz, 0.45 ms | FET asymmetric, drive 1.4 | 0.93 | 9.5 kHz, +4 dB, Q=1.2 |
-| **Magnetic** (Echorec) | 4 (1:2:3:4) | **Dual-sine** `sin(φ)+0.3·sin(2φ+0.3)` — drum eccentricity | Tube even-harmonic, drive 1.7 | 0.91 | 4 kHz, +1.5 dB, Q=0.9 |
-| **Space** (RE-201) | 3 (1/3:2/3:1.0) | Sine ~0.7 Hz, 0.65 ms (max) | Near-symmetric, drive 1.85 | **1.05** (self-oscillates) | 6 kHz, +0.5 dB, Q=0.7 |
-
-The dual-sine wow LFO on Echorec mode mimics the rotating-drum geometry (dominant cycle + 2nd-harmonic offset from imperfect head spacing) — the difference between "tape wobble" and "drum eccentricity."
-
-**RE-201 fb_cap = 1.05** means feedback above ~95% triggers controlled self-oscillation — the legendary *Phaedra* sound. The in-loop tanh `delay_saturate` bounds the runaway to a steady oscillating state.
-
-### Reverb voicings
-
-| Voicing | Topology | Output | Memory |
-|---|---|---|---|
-| **Plate** (EMT 140) | Dattorro 1997 figure-8 tank: pre-delay → 4 input diffusers → 2 cross-coupled tanks (mod_ap → delay1 → damping → static_ap → delay2) | True stereo from 7-tap weighted sum per channel | ~180 KB |
-| **Spring** (BX20) | 6 cascaded Schroeder dispersion allpasses (lengths 31, 47, 73, 109, 157, 199; coef 0.75) → comb bank | Mono → cloned to L/R | ~5 KB |
-| **Chamber** (Plank) | 6-tap early reflection delay (7–51 ms, 1/r gains) → comb bank | Mono → cloned to L/R | ~10 KB |
-
-Decay range is 0.10–0.95 cross-feedback gain (Plate). At 0.10 the tail dies in ~250 ms; at 0.95 it rings ~10 s. The figure-8 cross-coupling gives true plate density from sample 0, distinct from the "chorus-y" character of a plain Schroeder bank.
-
-### Bus compressor (EMT 156 / Neumann)
-
-- **Feed-forward peak detection** (FF, not FB — for percussive material FF responds reliably)
-- **Sub-millisecond attack** range: 1 ms → 0.05 ms with knob position
-- **Hard peak limit (∞:1) above threshold** + **amount-scaled makeup (1× → 4×, +12 dB)**
-- Threshold sweep: 0.40 → 0.02
-
-Above threshold the signal is clamped to threshold and then boosted by makeup; below threshold only makeup applies. Result: heavy pumping at high settings, audible glue + level lift at moderate, transparent at 0%.
-
-### Attitude — V72/V76 + A80 + Synthi + Phase 90
-
-- **V72 transformer**: HP-coupled fast tanh on the residue, blended with the slow integrator (the iron-feel low-end thickening that distinguishes the V72 from a generic asymmetric saturator).
-- **V72 tube**: DC-bias asymmetric tanh, 2nd-harmonic emphasis. No gain-canceling divide — driving harder makes it louder and saturated, like the real stage.
-- **A80 tape**: cubic soft-clip (3rd-harmonic) + peaking biquad head-bump at 120 Hz (0 → +4 dB scaled with Tape) + one-pole HF rolloff (18 → 5 kHz scaled with Tape). Head-bump model from [`jatinchowdhury18/AnalogTapeModel`](https://github.com/jatinchowdhury18/AnalogTapeModel)'s `calcHeadBumpFilter()` shape.
-- **Synthi diode ladder**: 4-stage cascaded one-pole with tanh-clipped feedback (Synthi VCS3 diode character) and tanh-soft input clipping (VCS3 grit). Period-correct for Krautrock — Faust's Wümme studio, Tangerine Dream, Cluster all used VCS3-class ladders.
-- **Phase 90**: 4-stage 1-pole allpass cascade, 90° L/R LFO offset. Single Amount knob controls both **rate** (logarithmic 0.05 → 0.6 Hz, slow Krautrock zone biased) and **depth + wet** — knob fully replaces both ARTIST controls.
-
-### Parameter smoothing
-
-All 19 float knob parameters (8 voice levels, delay/reverb/comp/all_decay, attitude stage, master vol, density) are smoothed per-block with a 10 ms time constant. The audio-rate compute paths read the smoothed companion values, so knob movements and automation never produce zipper noise.
+| Param | Values | Machine |
+|---|---|---|
+| Comp Rel | Auto, Fast, Medium, Slow | EMT 156 |
+| Comp Mode | Both, Limiter, Comp | EMT 156 |
+| Ph Speed | Knob (at 0), or a fixed speed up to 4.6 Hz | Phase 90 |
+| Ph Type | Script, Block | Phase 90 version |
+| Ph Pair | Locked (one sweep, a quarter cycle apart), Free (two speeds) | the two Phase 90 |
+| Tape Spd | 38 cm/s, 76 cm/s | A80 |
 
 ---
 
-## Build & install
+## The `Old` engine
+
+The instrument as it was before. Its drums are resonant filters struck by a shaped pulse. Its effects and its rhythm patterns are its own. Its patterns are not the machine's.
+
+The pulse that excites its drums follows `analog_bass_drum.h` from [Plaits](https://github.com/pichenettes/eurorack), by Émilie Gillet of Mutable Instruments (see credits).
+
+---
+
+## Build and install
 
 ```bash
-./scripts/build.sh         # Docker ARM64 cross-compile (first run ~3 min, then cached)
+./scripts/build.sh         # Docker ARM64 cross-compile (first run about 3 min, then cached)
 ./scripts/install.sh       # SCP to move.local + chown to ableton:users
 ```
 
-Override the device hostname with `MOVE_HOST=10.0.0.5 ./scripts/install.sh`.
+To use another host name: `MOVE_HOST=10.0.0.5 ./scripts/install.sh`.
 
-**After a `module.json` change**, power-cycle the Move (the chain_host caches metadata at startup). Re-add to a slot. After a `dsp.so`-only change, remove + re-add the slot is enough.
+**After a `module.json` change**, power-cycle the Move (the chain host caches metadata at startup), then add the module to a slot again. After a `dsp.so` change only, removing and adding it again is enough.
+
+The design is described in [`design-spec.md`](design-spec.md). The tests are in [`tools/circuits`](tools/circuits).
 
 ---
 
-## Sources & credits
+## Sources and credits
 
-- **Original Elka Drummer One schematic analysis** — 1969 Italian preset rhythm box, public domain due to age. SPICE validation of bridged-T notch formula by Vincent Filliforme.
-- **Plaits voice excitation model** — `analog_bass_drum.h` by Émilie Gillet, MIT, [`pichenettes/eurorack`](https://github.com/pichenettes/eurorack).
-- **CHOWTapeModel head-bump** — Jatin Chowdhury, GPL3, [`jatinchowdhury18/AnalogTapeModel`](https://github.com/jatinchowdhury18/AnalogTapeModel) (only the head-bump biquad parameterisation pattern was studied; no code copied).
-- **Dattorro plate reverb** — Jon Dattorro, *Effect Design Part 1: Reverberator and Other Filters* (JAES 45/9, 1997).
-- **BX20 spring dispersion** — Julian Parker, *Spring Reverb Emulation Using Dispersive Allpass Filters* (DAFx 2011); Stefan Bilbao (2009).
-- **EMT 140 LTSpice analysis** — BlakeC27.
-- **EP-3 / Echorec / RE-201 voicings** — service manuals + Effectrode / Catalinbread / FreeStompBoxes analyses.
-- **Cytomic linear-trapezoidal SVF** — Andy Simper (2017).
-- **EMS Synthi III diode-ladder topology** — Stilson/Smith ZDF ladder reference.
-- **Schwung framework** — [Charles Vestal](https://github.com/charlesvestal/schwung).
+- **Elka Drummer One**: factory drawing of 2 March 1969, read part by part and simulated.
+- **Studio machines**: see the sources section of each page in [`docs/circuits`](docs/circuits).
+- **Plaits** (`Old` engine exciter): `analog_bass_drum.h`, Copyright (c) Émilie Gillet, Mutable Instruments, MIT License, [`pichenettes/eurorack`](https://github.com/pichenettes/eurorack).
+- **`Old` engine references**: Jon Dattorro, *Effect Design Part 1* (JAES 45/9, 1997); Julian Parker, *Spring Reverb Emulation Using Dispersive Allpass Filters* (DAFx 2011); Jatin Chowdhury, [AnalogTapeModel](https://github.com/jatinchowdhury18/AnalogTapeModel) (head bump studied, no code copied).
+- **Schwung** framework: [Charles Vestal](https://github.com/charlesvestal/schwung).
 
-All DSP code is original C. No GPL contamination from analysing the 1969 schematic.
+Author: Filliformes.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE).

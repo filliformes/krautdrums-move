@@ -287,6 +287,8 @@ It is an assumption: 5 V is guaranteed, 7 to 9 is usual.
 | Slow Rock | 6 (dotted beat) | 80 BPM | 53 BPM | 112 BPM |
 | Rock, if counted with the snare on 2 and 4 | 2 | 240 BPM | 158 BPM | 335 BPM |
 
+The module gives every rhythm 4 steps per beat, Slow Rock too: there is one clock, as in the machine, and Slow Rock can be combined with any rhythm. [choice]
+
 Electrolytics of 1969 were sold with tolerances like -10 / +50 %, so real machines should be slower than the nominal 120. The fast end (11 ms a step) is far beyond music. With breakdown at 6 or 9 V: 137 or 108 BPM. With the supply trimmed from 22 to 26 V: 114 to 125 BPM.
 
 ## 9. Start, stop, lamps

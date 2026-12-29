@@ -222,7 +222,7 @@ static inline void biquad_reset(biquad_t *bq) {
  *
  * Voice triggers are momentary (one-shot). Rhythm pads are LATCHING — first
  * press activates, second press deactivates. Multiple rhythms can be active
- * simultaneously; their step events are OR-merged with density × 1/√N gating.
+ * simultaneously and add up through the machine's own wiring (kd_rhythm.h).
  * ────────────────────────────────────────────────────────────────────────────── */
 
 /* Map note → voice index (0..15) if it's a left-half pad, else -1 */
@@ -388,7 +388,7 @@ static void voice_trigger(kd_inst_t *inst, int i, float velocity) {
     if (i < 0 || i >= NUM_VOICES) return;
     /* Drift, two layers: the whole machine wanders by 3 cents, and every hit finds the capacitors
      * a little elsewhere (up to 14 cents rms at 100 %). Both move all capacitors of the voice. */
-    float cents = inst->drift_slow_value * 3.0f + inst->drift_amount * 25.0f * rand_gaussian();
+    float cents = inst->drift_amount > 0.0f ? inst->drift_slow_value * 3.0f + inst->drift_amount * 25.0f * rand_gaussian() : 0.0f;
     kd_drums_tune(&inst->drums, i, exp2f(cents / 1200.0f), all_decay_times(inst->all_decay_s));
     kd_drums_trigger(&inst->drums, i, clampf(velocity, 0.0f, 1.0f));
 }
@@ -661,8 +661,7 @@ static void *create_instance(const char *module_dir, const char *json_defaults) 
     inst->reverb_type     = 0;     /* Plate (EMT 140) */
     inst->drift_amount    = 0.15f;
     inst->master_vol      = 0.85f;
-    inst->density         = 1.00f;     /* every step fires when 1 pattern is active;
-                                          higher-N combinations get thinned by 1/sqrt(N) */
+    inst->density         = 1.00f;     /* every hit is played */
     inst->delay_sync      = 0;         /* Free (ms) by default */
     for (int i = 0; i < NUM_RHYTHM_SLOTS; i++) inst->rhythm_slots[i] = -1;  /* all slots Off */
 

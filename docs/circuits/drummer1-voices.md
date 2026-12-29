@@ -40,7 +40,7 @@ A 470 ohm trim pot in the emitter sets the gain just under the point where it wo
 | Collector load | 3.3k | 3.3k | 1k | 1k | 3.9k | 3.3k |
 | Trim pot 470 | in series | wiper to 100 µF | 100 µF | 100 µF | 10 µF, then 3.9k | 100 µF |
 | Output | 0.22 µF | 0.22 µF, 100k | 33 nF, 100k | 0.22 µF, 100k | 120k, 33 nF into a second transistor (330k, 22k, 3.9k), 47 nF, 100k | 33 nF, 27k, 100k |
-| Mixing resistor after the 50k pot | 82k | 470k | 220k | 220k | 8 M | 150k |
+| Mixing resistor after the 50k pot | 82k | 470k | 220k | 220k | 8 M as it reads; 3 M in the code (doubt 4) | 150k |
 | Pitch [sim] | 55 Hz | 97 Hz | 235 Hz | 290 Hz | 2295 Hz | 319 to 347 Hz |
 
 ## Noise drums [read]
