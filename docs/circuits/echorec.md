@@ -186,3 +186,7 @@ The discrete model of the program meets lines 1 to 13 and 16. Lines 14, 15 and 1
 3. Tube colour is a tanh in the loop only: the first echo is clean. The machine: wire saturation first, then a square-law tube at each playback head, on every echo.
 4. The loop low-pass (coefficient 0.32, about 2.7 kHz) is far too dark: flat to 5 kHz and -7 dB at 10 kHz in the machine. The +1.5 dB at 4 kHz is not on any drawing.
 5. Feedback capped at 0.91: the maker's own test is self-oscillation at 8 or 9. The wobble runs at 0.7 Hz, equal in ms for all heads; the drum turns at 1.18 Hz and the far head moves three times more.
+
+## Correction (2026-12-29, found while writing the C code)
+
+The 30 Hz servo of the magnetisation curve is a high-pass that the filter tables of this page do not count, so the recipe loses bass twice: at 50 Hz it gives 17.00 dB where the circuit gives 18.2. The C code divides it out of the record corner and gives 18.33 dB. The acceptance numbers of this page are right; its filter table is not.

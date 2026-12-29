@@ -216,3 +216,7 @@ The discrete model of the program meets lines 1 to 16.
 3. `fb_cap` 0.93 forbids runaway, the machine's best known gesture; saturation is a soft tanh in the loop only, so the first echo is clean, while the real one passes the tape first.
 4. Changing Time moves the **read** position, so everything already on the tape bends at once. The slider bends only what is being recorded, and one hears it a delay later.
 5. Wow 3.4 and flutter 6.9 cents peak (0.31 % rms) are twice the documented limit, at two rates only.
+
+## Correction (2026-12-29, found while writing the C code)
+
+The 30 Hz servo of the magnetisation curve is a high-pass that the filter tables of this page do not count, so the recipe loses bass twice: at 50 Hz it gives 11.33 dB where the circuit gives 12.9. The C code divides it out of the record corner and gives 12.66 dB. The acceptance numbers of this page are right; its filter table is not.

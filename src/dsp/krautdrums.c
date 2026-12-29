@@ -37,8 +37,7 @@
 #define NUM_VOICES        16
 #define NUM_RHYTHMS       16
 #define RHYTHM_CYCLE      96    /* common multiple of the 12- and 16-step counts, and of the old engine's patterns */
-#define DELAY_BUF_SIZE    180224     /* 4.09 s @ 44.1k: a whole note (1/1) at 60 BPM is 4 s */
-#define DELAY_MAX_SAMPLES (DELAY_BUF_SIZE - 256)
+#define ECHO_RING         196608     /* tape memory, 4.46 s: a whole note (1/1) at 60 BPM is 4 s */
 #define NUM_RHYTHM_OPTS   17    /* Off + 16 rhythm patterns */
 #define NUM_RHYTHM_SLOTS  8     /* simultaneous rhythm channels on Rhythms page */
 #define REV_COMB_COUNT    4
@@ -280,6 +279,9 @@ static inline void biquad_reset(biquad_t *bq) {
 #include "kd_synthi.h"
 #include "kd_phase90.h"
 #include "kd_emt156.h"
+#include "kd_ep3.h"
+#include "kd_echorec.h"
+#include "kd_re201.h"
 #include "kd_classic.h"
 #define VOICE_GROUP_BASS    0
 #define VOICE_GROUP_CONGA   1
@@ -323,146 +325,15 @@ static int note_to_rhythm_idx(int note) {
 
 /* The rhythms are the wiring of the machine itself: kd_rhythm.h. */
 
-/* ──────────────────────────────────────────────────────────────────────────────
- * Master FX — saturation, multi-mode tape delay, spring reverb
- *
- * The delay supports three authentic voicings selected by `delay_type`:
- *
- *   0 — TAPE      → Maestro Echoplex EP-3   (single head, FET-preamp brightness)
- *   1 — MAGNETIC  → Binson Echorec          (4-tap drum delay, tube warmth)
- *   2 — SPACE     → Roland RE-201 Space Echo (3-tap tape, solid-state, modulated)
- *
- * Each voicing differs in:
- *   - Number and ratios of read taps (multi-head simulation)
- *   - Wow & flutter modulation depth (transport stability)
- *   - HF rolloff per repeat (head/tape generation loss)
- *   - LF rolloff per repeat (DC blocking + AC coupling)
- *   - Saturation curve shape (FET / tube / solid-state-into-tape)
- *   - Feedback cap (each unit's signature self-oscillation behavior)
- *   - Wet preamp coloration (the "EP-3 sweetening" applied to repeats)
- *
- * Sources: Echoplex EP-3 schematic (Schematic Heaven), LTSpice analyses (Seymour
- * Duncan forum), Binson Echorec service manual (Effectrode knowledge base),
- * Roland RE-201 service manual analysis (FreeStompBoxes), Catalinbread tonal
- * descriptions, BlakeC27's EP-3 LTSpice frequency-response measurement
- * (~+6.4 dB peak at 9.5 kHz, slight LF roll-off below 100 Hz).
- * ────────────────────────────────────────────────────────────────────────────── */
-
-#define MAX_TAPS    4
-
+/* The three echo machines share one tape memory; only one runs. Each is a mono machine with its own header and page in docs/circuits. */
 typedef struct {
-    int   num_taps;
-    float tap_ratios[MAX_TAPS];   /* multipliers of base delay_samples */
-    float tap_levels[MAX_TAPS];   /* mix levels (sum normalized inside process) */
-    float wow_depth_ms;            /* peak wow modulation depth in ms */
-    float flutter_depth_ms;        /* peak flutter modulation depth in ms */
-    int   wow_shape;               /* 0 = sine (tape), 1 = drum-eccentric (Echorec dual-sine) */
-    float hf_rolloff_coef;         /* one-pole LPF coef in feedback (0..1) — higher = brighter */
-    float lf_rolloff_coef;         /* one-pole HPF coef in feedback (0..1) — higher = more LF cut */
-    float sat_drive;               /* pre-saturation gain into tanh */
-    float sat_asymmetry;           /* +/- bias for even-harmonic content (0=symmetric) */
-    float fb_cap;                   /* hard cap on feedback (Tape/Mag ≤0.95, Space 1.05 = self-osc) */
-    /* Wet head-bump peaking biquad — replaces the old flat treble/bass scalars.
-     * EP-3: pronounced bump at 9.5 kHz from FET preamp. Echorec: small mid-bump.
-     * RE-201: nearly flat (the Space Echo's tone is dominated by tape hysteresis,
-     * not preamp coloration — the spring reverb on the original is separate). */
-    float bump_freq;
-    float bump_q;
-    float bump_gain_db;
-} delay_voicing_t;
-
-/* The three vintage units, calibrated from schematic / measurement data. */
-static const delay_voicing_t DELAY_VOICINGS[3] = {
-    /* ── 0: Echoplex EP-3 (Tape) ────────────────────────────────────────────
-     * Single tape head, FET preamp adds ~+4 dB peak at 9.5 kHz with slight
-     * LF cut. Worn pinch roller introduces audible wow ~0.7 Hz (sinusoidal),
-     * light flutter ~6.3 Hz. Repeats stay bright (catalinbread: "bright,
-     * percussive repeats — NOT dark"). Asymmetric FET clipping when pushed.
-     * Head-bump source: BlakeC27 LTSpice analysis of EP-3 preamp + jatin-
-     * chowdhury18/AnalogTapeModel head-bump model (peaking biquad, not shelf). */
-    {
-        .num_taps         = 1,
-        .tap_ratios       = {1.0f, 0.0f, 0.0f, 0.0f},
-        .tap_levels       = {1.0f, 0.0f, 0.0f, 0.0f},
-        .wow_depth_ms     = 0.45f,
-        .flutter_depth_ms = 0.10f,
-        .wow_shape        = 0,        /* sine */
-        .hf_rolloff_coef  = 0.55f,    /* gentle LPF — repeats stay bright */
-        .lf_rolloff_coef  = 0.012f,   /* slight HPF (AC coupling) */
-        .sat_drive        = 1.4f,
-        .sat_asymmetry    = 0.08f,    /* mild even-harmonic, FET asymmetry */
-        .fb_cap           = 0.93f,
-        .bump_freq        = 9500.0f,  /* EP-3 head-bump peak */
-        .bump_q           = 1.2f,
-        .bump_gain_db     = 4.0f,
-    },
-    /* ── 1: Binson Echorec (Magnetic) ───────────────────────────────────────
-     * Multi-tap magnetic drum: 4 fixed playback heads at 74, 148, 222, 296 ms
-     * (perfect 1:2:3:4 ratio of the user-set base delay time). Drum is far
-     * MORE stable than tape but has eccentricity wobble — modeled as a
-     * dual-sine LFO (fundamental + 2nd-harmonic offset @ 30% amplitude),
-     * which is what gives the Echorec its "almost steady" character.
-     * Tube preamp (6× 12AX7) adds warmth, mild mid-bump @ 4 kHz. */
-    {
-        .num_taps         = 4,
-        .tap_ratios       = {0.25f, 0.50f, 0.75f, 1.00f},
-        .tap_levels       = {0.55f, 0.70f, 0.85f, 1.00f},   /* later heads stronger (Binson swell) */
-        .wow_depth_ms     = 0.08f,
-        .flutter_depth_ms = 0.04f,
-        .wow_shape        = 1,        /* drum-eccentric dual-sine */
-        .hf_rolloff_coef  = 0.32f,    /* steeper LPF — wire/bias HF limit */
-        .lf_rolloff_coef  = 0.008f,
-        .sat_drive        = 1.7f,
-        .sat_asymmetry    = 0.18f,    /* tube-style even-harmonic emphasis */
-        .fb_cap           = 0.91f,
-        .bump_freq        = 4000.0f,  /* Echorec tube-stage mid-bump */
-        .bump_q           = 0.9f,
-        .bump_gain_db     = 1.5f,
-    },
-    /* ── 2: Roland RE-201 Space Echo (Space) ────────────────────────────────
-     * 3 fixed playback heads (no spring reverb here — the global reverb
-     * stage handles that). Free-floating tape transport → noticeable wow
-     * and flutter. Solid-state preamp at 17V, mostly clean but the input
-     * clips characteristically when pushed. Tape compression is more
-     * audible than EP-3. */
-    {
-        .num_taps         = 3,
-        .tap_ratios       = {0.333f, 0.667f, 1.0f},
-        .tap_levels       = {0.65f, 0.82f, 1.0f},
-        .wow_depth_ms     = 0.65f,    /* free-floating tape — most modulated */
-        .flutter_depth_ms = 0.18f,
-        .wow_shape        = 0,        /* sine */
-        .hf_rolloff_coef  = 0.45f,
-        .lf_rolloff_coef  = 0.010f,
-        .sat_drive        = 1.85f,    /* pronounced tape compression */
-        .sat_asymmetry    = 0.05f,    /* mostly symmetric (tape) */
-        .fb_cap           = 1.05f,    /* >1: SELF-OSCILLATES at high feedback —
-                                       * the legendary RE-201 build-up sound. The
-                                       * tanh `delay_saturate` inside the feedback
-                                       * loop is what bounds the runaway: at low
-                                       * signal levels loop gain >1 → oscillation
-                                       * grows, at saturation tanh limits to ~0.95
-                                       * → controlled steady-state self-osc.       */
-        .bump_freq        = 6000.0f,  /* RE-201 has near-flat preamp; tiny mid-tilt */
-        .bump_q           = 0.7f,
-        .bump_gain_db     = 0.5f,
-    },
-};
-
-typedef struct {
-    float buf_l[DELAY_BUF_SIZE];
-    float buf_r[DELAY_BUF_SIZE];
-    int   write_idx;
-    /* Per-channel feedback path filter states (one-pole LPF + HPF) */
-    float fb_lpf_l, fb_lpf_r;
-    float fb_hpf_l, fb_hpf_r;
-    /* Wow + flutter LFO state (updated per block, applied per sample) */
-    float wow_phase;
-    float flutter_phase;
-    float prev_base, prev_mod;   /* read offset at the end of the last block: ramped, not stepped */
-    /* Wet head-bump peaking biquads (per voicing — coefs recomputed per block) */
-    biquad_t bump_l, bump_r;
-} delay_state_t;
+    union { kd_ep3_t ep3; kd_echorec_t echorec; kd_re201_t re201; } m;
+    float ring[ECHO_RING];
+    int   type;                           /* the machine that is threaded, -1 = none (asleep: Delay Mix at 0) */
+    int   land;                           /* 1: the next time lands at once (new machine, loaded set) */
+    float gain;                           /* fades the wet signal out before a change of machine */
+    int   heads[3], glide; float body;    /* options: head switches, the machine's own inertia, Echo Body of the EP-3 */
+} echo_t;
 
 /* ──────────────────────────────────────────────────────────────────────────────
  * Multi-mode reverb modeled after three studio classics
@@ -604,7 +475,7 @@ typedef struct {
     float         reverb_mix, reverb_decay, reverb_tone;
     float         bus_comp;              /* 0..1 — EMT 156 / Neumann broadcast limiter macro */
     float         all_decay;            /* 0..1 → 1.0× to 4.0× decay multiplier */
-    delay_state_t delay;
+    echo_t        echo;
     reverb_state_t reverb;
     kd_emt156_t    comp;                  /* EMT 156 */
 
@@ -724,111 +595,26 @@ static void attitude_process(attitude_state_t *a, float *x, float *l, float *r, 
     kd_phase90_process(&a->phaser, x, l, r, n);
 }
 
-/* ──────────────────────────────────────────────────────────────────────────────
- * FX — multi-tap modeled delay (EP-3 / Echorec / RE-201)
- * ────────────────────────────────────────────────────────────────────────────── */
+/* ---- Echo: Echoplex EP-3, Binson Echorec, Roland RE-201 ---- */
+static void echo_init(echo_t *e) { e->type = -1; e->land = 1; e->gain = 0.0f; }
 
-static void delay_init(delay_state_t *d) {
-    memset(d, 0, sizeof(*d));
-}
+static float echo_seconds(float knob) { return 0.010f * powf(100.0f, knob); }     /* Delay Time, 10 ms to 1 s */
 
-static int delay_samples_from_norm(float time_norm) {
-    /* Exponential 10ms..1000ms (the user's "base" delay time, which is the
-     * longest tap on multi-tap modes) */
-    float t = 0.010f * powf(100.0f, time_norm);
-    int n = (int)(t * SAMPLE_RATE);
-    if (n < 16) n = 16;
-    if (n > DELAY_MAX_SAMPLES) n = DELAY_MAX_SAMPLES;
-    return n;
-}
-
-/* Asymmetric tanh-based saturation modeling each unit's preamp character.
- *   - Tape (FET):  mild even-harmonic asymmetry, gentle compression
- *   - Tube:        more even-harmonic content, smoother knee
- *   - SS+tape:     near-symmetric with audible compression when pushed
- * The asymmetry is implemented by adding a DC bias before tanh and removing
- * it after — produces 2nd-harmonic content musically correlated with input. */
-static inline float delay_saturate(float x, float drive, float asym) {
-    float biased = x * drive + asym;
-    float clipped = fast_tanh(biased);
-    /* Remove the DC introduced by the bias */
-    return (clipped - fast_tanh(asym)) / drive;
-}
-
-/* Linear-interpolated read from a circular buffer. read_pos may be fractional
- * and may wrap (negative or >= BUF_SIZE). */
-static inline float delay_tap_read(const float *buf, double read_pos) {
-    /* Wrap to [0, DELAY_BUF_SIZE). Double: a float has steps of 1/64 sample up here. */
-    while (read_pos < 0.0)              read_pos += (double)DELAY_BUF_SIZE;
-    while (read_pos >= (double)DELAY_BUF_SIZE) read_pos -= (double)DELAY_BUF_SIZE;
-    int   idx0 = (int)read_pos;
-    float frac = (float)(read_pos - (double)idx0);
-    int   idx1 = idx0 + 1;
-    if (idx1 >= DELAY_BUF_SIZE) idx1 = 0;
-    return buf[idx0] * (1.0f - frac) + buf[idx1] * frac;
-}
-
-/* Process one stereo sample through the modeled delay. `wow_mod` and
- * `flutter_mod` are LFO values in [-1, +1] computed once per block. */
-static void delay_process(delay_state_t *d,
-                          float in_l, float in_r,
-                          float *out_l, float *out_r,
-                          double base_delay, float feedback,
-                          const delay_voicing_t *v,
-                          double mod) {
-
-    /* Sum the read taps. Compute total tap level for output normalization. */
-    float echo_l = 0.0f, echo_r = 0.0f;
-    float total_level = 0.0f;
-    for (int t = 0; t < v->num_taps; t++) {
-        double tap_delay = base_delay * v->tap_ratios[t] + mod;
-        if (tap_delay < 1.0) tap_delay = 1.0;
-        double read_pos = (double)d->write_idx - tap_delay;
-        echo_l += delay_tap_read(d->buf_l, read_pos) * v->tap_levels[t];
-        echo_r += delay_tap_read(d->buf_r, read_pos) * v->tap_levels[t];
-        total_level += v->tap_levels[t];
+/* in: stereo, out: left and right after Delay Mix. synced: the time comes from the tempo and lands at once */
+static void echo_process(echo_t *e, int type, float seconds, int synced, float feedback, float mix, float *l, float *r, int n) {
+    float in[BLOCK_SIZE], wet[BLOCK_SIZE], dry[BLOCK_SIZE];
+    if (mix < 0.0005f && e->gain <= 0.0f) { e->type = -1; return; }                /* asleep: nothing from before can be heard after init */
+    if (e->type != type && e->gain <= 0.0f) {
+        if (type == 0) kd_ep3_init(&e->m.ep3, e->ring, ECHO_RING, SAMPLE_RATE); else if (type == 1) kd_echorec_init(&e->m.echorec, e->ring, ECHO_RING, SAMPLE_RATE); else kd_re201_init(&e->m.re201, e->ring, ECHO_RING, SAMPLE_RATE);
+        e->type = type; e->land = 1;
     }
-    /* Normalize the multi-tap sum so the wet level is consistent across modes */
-    float norm = (total_level > 0.0f) ? 1.0f / total_level : 1.0f;
-    echo_l *= norm;
-    echo_r *= norm;
-
-    /* Wet head-bump biquad — peaking EQ models each unit's preamp signature:
-     *   EP-3:    +4 dB peak at 9.5 kHz (Q=1.2)  — the FET-preamp shimmer
-     *   Echorec: +1.5 dB peak at 4 kHz (Q=0.9)  — tube-stage mid-bump
-     *   RE-201:  +0.5 dB peak at 6 kHz (Q=0.7)  — nearly flat preamp
-     * Coefficients are recomputed once per block in render_block when the
-     * voicing changes; we just tick the biquads here.                          */
-    float out_l_pre = biquad_tick(&d->bump_l, echo_l);
-    float out_r_pre = biquad_tick(&d->bump_r, echo_r);
-    *out_l = out_l_pre;
-    *out_r = out_r_pre;
-
-    /* Feedback-path tone shaping: HPF → LPF → saturation
-     * 1) HPF (one-pole "Direct Form I" style): state += coef*(in - state); out = in - state */
-    d->fb_hpf_l += v->lf_rolloff_coef * (echo_l - d->fb_hpf_l) + DENORM_EPS;
-    d->fb_hpf_r += v->lf_rolloff_coef * (echo_r - d->fb_hpf_r) + DENORM_EPS;
-    float hp_l = echo_l - d->fb_hpf_l;
-    float hp_r = echo_r - d->fb_hpf_r;
-    /* 2) LPF (HF generation loss per repeat) */
-    d->fb_lpf_l += v->hf_rolloff_coef * (hp_l - d->fb_lpf_l) + DENORM_EPS;
-    d->fb_lpf_r += v->hf_rolloff_coef * (hp_r - d->fb_lpf_r) + DENORM_EPS;
-    /* 3) Saturation models the preamp character */
-    float fb_l = delay_saturate(d->fb_lpf_l, v->sat_drive, v->sat_asymmetry);
-    float fb_r = delay_saturate(d->fb_lpf_r, v->sat_drive, v->sat_asymmetry);
-
-    /* Cap feedback per unit's signature behavior */
-    float fb_eff = feedback * v->fb_cap;
-    /* RE-201: the heads and the loop filters cost ~1.3 dB per turn, so 1.05 never sustains.
-     * The last 5 % of the knob (it did nothing before) goes up to 1.25. */
-    if (feedback > 0.95f && v->fb_cap > 1.0f) fb_eff += (feedback - 0.95f) * 4.0f;
-
-    /* Cross-feedback for ping-pong stereo movement */
-    d->buf_l[d->write_idx] = in_l + fb_r * fb_eff;
-    d->buf_r[d->write_idx] = in_r + fb_l * fb_eff;
-
-    d->write_idx++;
-    if (d->write_idx >= DELAY_BUF_SIZE) d->write_idx = 0;
+    float g0 = e->gain, g1 = e->type == type && mix >= 0.0005f ? 1.0f : 0.0f; e->gain = g1;
+    int snap = synced || e->land; e->land = 0;
+    for (int i = 0; i < n; i++) in[i] = 0.5f * (l[i] + r[i]);
+    if (e->type == 0)      { kd_ep3_set(&e->m.ep3, seconds, feedback, e->body, 0, 1, 1.0f, e->glide, snap); kd_ep3_process(&e->m.ep3, in, wet, dry, n); }
+    else if (e->type == 1) { kd_echorec_set(&e->m.echorec, seconds, feedback, e->heads[1], 1, 1.0f, e->glide, snap); kd_echorec_process(&e->m.echorec, in, wet, dry, n); }
+    else                   { kd_re201_set(&e->m.re201, seconds, feedback, e->heads[2], 0.5f, 0.5f, 0, 1.0f, 1.0f, e->glide, snap); kd_re201_process(&e->m.re201, in, wet, dry, n); }
+    for (int i = 0; i < n; i++) { float w = wet[i] * mix * (g0 + (g1 - g0) * (float)i / (float)n); l[i] = l[i] * (1.0f - mix) + w; r[i] = r[i] * (1.0f - mix) + w; }
 }
 
 /* ──────────────────────────────────────────────────────────────────────────────
@@ -1268,6 +1054,29 @@ typedef struct {
 } kd_host_t;
 static const kd_host_t *g_host;
 
+/* the smoothed copies jump to the knobs: at start, and when a set is loaded before anything has played */
+static void settle_knobs(kd_inst_t *inst) {
+    for (int i = 0; i < NUM_GROUPS; i++) inst->level_s[i] = inst->level[i];
+    inst->delay_mix_s     = inst->delay_mix;
+    inst->delay_time_s    = inst->delay_time_norm;
+    inst->delay_fb_s      = inst->delay_fb;
+    inst->reverb_mix_s    = inst->reverb_mix;
+    inst->reverb_decay_s  = inst->reverb_decay;
+    inst->reverb_tone_s   = inst->reverb_tone;
+    inst->bus_comp_s      = inst->bus_comp;
+    inst->all_decay_s     = inst->all_decay;
+    inst->preamp_drive_s  = inst->preamp_drive;
+    inst->tape_amount_s   = inst->tape_amount;
+    inst->hpf_freq_s      = inst->hpf_freq;
+    inst->eq_body_s       = inst->eq_body;
+    inst->eq_air_s        = inst->eq_air;
+    inst->filter_cutoff_s = inst->filter_cutoff;
+    inst->filter_reso_s   = inst->filter_reso;
+    inst->phaser_amount_s = inst->phaser_amount;
+    inst->master_vol_s    = inst->master_vol;
+    inst->density_s       = inst->density;
+}
+
 static void *create_instance(const char *module_dir, const char *json_defaults) {
     (void)module_dir;
     (void)json_defaults;
@@ -1320,33 +1129,13 @@ static void *create_instance(const char *module_dir, const char *json_defaults) 
     inst->delay_sync      = 0;         /* Free (ms) by default */
     for (int i = 0; i < NUM_RHYTHM_SLOTS; i++) inst->rhythm_slots[i] = -1;  /* all slots Off */
 
-    /* Seed smoothed companions to target values so first block uses correct
-     * parameters (no startup zip from zero → target).                         */
-    for (int i = 0; i < NUM_GROUPS; i++) inst->level_s[i] = inst->level[i];
-    inst->delay_mix_s     = inst->delay_mix;
-    inst->delay_time_s    = inst->delay_time_norm;
-    inst->delay_fb_s      = inst->delay_fb;
-    inst->reverb_mix_s    = inst->reverb_mix;
-    inst->reverb_decay_s  = inst->reverb_decay;
-    inst->reverb_tone_s   = inst->reverb_tone;
-    inst->bus_comp_s      = inst->bus_comp;
-    inst->all_decay_s     = inst->all_decay;
-    inst->preamp_drive_s  = inst->preamp_drive;
-    inst->tape_amount_s   = inst->tape_amount;
-    inst->hpf_freq_s      = inst->hpf_freq;
-    inst->eq_body_s       = inst->eq_body;
-    inst->eq_air_s        = inst->eq_air;
-    inst->filter_cutoff_s = inst->filter_cutoff;
-    inst->filter_reso_s   = inst->filter_reso;
-    inst->phaser_amount_s = inst->phaser_amount;
-    inst->master_vol_s    = inst->master_vol;
-    inst->density_s       = inst->density;
+    settle_knobs(inst);
 
     kd_drums_init(&inst->drums, SAMPLE_RATE);
     kd_drums_levels(&inst->drums, inst->level, 1);
 
     /* Init FX + Attitude + Compressor */
-    delay_init(&inst->delay);
+    echo_init(&inst->echo); inst->echo.heads[1] = 3; inst->echo.heads[2] = 0; inst->echo.glide = 1; inst->echo.body = 1.0f;
     reverb_init(&inst->reverb);
     attitude_init(&inst->attitude);
     kd_v72_set(&inst->attitude.v72, inst->preamp_drive, 1);
@@ -1637,7 +1426,8 @@ static void set_param(void *instance, const char *key, const char *val) {
                 }
             }
             inst->engine = n >= 42 ? engine_i == 1 : 1;       /* a set from before the switch keeps the sound it was saved with */
-            if (!inst->played) inst->engine_on = inst->engine;
+            inst->echo.land = 1;
+            if (!inst->played) { inst->engine_on = inst->engine; settle_knobs(inst); }
         }
         return;
     }
@@ -2026,69 +1816,13 @@ static void render_1969(void *instance, int16_t *out_lr, int frames) {
         if (v->run) kd_drums_tune(&inst->drums, i, KD_VOICES[i].size / v->size_now, all_decay_times(inst->all_decay_s));
     }
 
-    /* Pre-compute delay parameters. When delay_sync == 1, the Delay Time knob
-     * is interpreted as a tempo-division index instead of a continuous ms
-     * value. Tempo source: host MIDI clock if sync_to_host, else inst->tempo_bpm. */
-    int delay_samples;
+    /* Delay Time: 10 ms to 1 s, or a division of the beat (host tempo when synced to it) */
+    float echo_time = echo_seconds(inst->delay_time_norm);       /* not smoothed: the machines have their own inertia */
     if (inst->delay_sync) {
-        int div_idx = knob_to_div_idx(inst->delay_time_s);
-        float bpm   = inst->tempo_bpm;
-        if (inst->sync_to_host && g_host && g_host->get_bpm) {
-            float hb = g_host->get_bpm();
-            if (hb >= 20.0f && hb <= 999.0f) bpm = hb;
-        }
-        float ms    = 60000.0f / (bpm * DIV_NOTES_PER_BEAT[div_idx]);
-        delay_samples = (int)(ms * 0.001f * SAMPLE_RATE);
-        if (delay_samples < 16) delay_samples = 16;
-        if (delay_samples > DELAY_MAX_SAMPLES) delay_samples = DELAY_MAX_SAMPLES;
-    } else {
-        delay_samples = delay_samples_from_norm(inst->delay_time_s);
+        float bpm = inst->tempo_bpm;
+        if (inst->sync_to_host && g_host && g_host->get_bpm) { float hb = g_host->get_bpm(); if (hb >= 20.0f && hb <= 999.0f) bpm = hb; }
+        echo_time = clampf(60.0f / (bpm * DIV_NOTES_PER_BEAT[knob_to_div_idx(inst->delay_time_norm)]), 0.010f, 4.09f);
     }
-    int   delay_type_idx = inst->delay_type;
-    if (delay_type_idx < 0) delay_type_idx = 0;
-    if (delay_type_idx > 2) delay_type_idx = 2;
-    const delay_voicing_t *voicing = &DELAY_VOICINGS[delay_type_idx];
-
-    /* Wow & flutter LFO advance per block (cheap: no per-sample sinf calls).
-     *   Wow ≈ 0.7 Hz (slow drift, e.g., worn pinch roller / rotating drum eccentricity)
-     *   Flutter ≈ 6.3 Hz (fast — capstan slip, motor ripple)
-     * The phases advance by (rate × frames / Fs) per block; we sample sin once
-     * per block and let the per-sample modulation be approximately linear over
-     * 128 frames (= 2.9 ms, well below the LFO period).                         */
-    const float wow_rate_hz     = 0.7f;
-    const float flutter_rate_hz = 6.3f;
-    inst->delay.wow_phase     += wow_rate_hz     * (float)frames / SAMPLE_RATE;
-    inst->delay.flutter_phase += flutter_rate_hz * (float)frames / SAMPLE_RATE;
-    if (inst->delay.wow_phase     >= 1.0f) inst->delay.wow_phase     -= 1.0f;
-    if (inst->delay.flutter_phase >= 1.0f) inst->delay.flutter_phase -= 1.0f;
-    /* Per-voicing wow LFO shape — sine for tape units, dual-sine "drum
-     * eccentricity" for the Echorec (its rotating-drum geometry produces a
-     * non-sinusoidal wobble: dominant cycle plus a small 2nd-harmonic offset
-     * from imperfect head spacing). The 0.3 amplitude on the second sine and
-     * 0.3 rad phase offset give the recognisable "almost steady" Echorec feel.  */
-    float wow_phi  = inst->delay.wow_phase * 2.0f * M_PI;
-    float wow_mod;
-    if (voicing->wow_shape == 1) {
-        wow_mod = sinf(wow_phi) + 0.3f * sinf(2.0f * wow_phi + 0.3f);
-    } else {
-        wow_mod = sinf(wow_phi);
-    }
-    float flutter_mod = sinf(inst->delay.flutter_phase * 2.0f * M_PI);
-    /* Read offset in samples, ramped across the block (a held value steps the tap 344 times a second) */
-    float dly_mod = (voicing->wow_depth_ms * wow_mod + voicing->flutter_depth_ms * flutter_mod) * 0.001f * SAMPLE_RATE;
-    if (inst->delay.prev_base <= 0.0f) { inst->delay.prev_base = (float)delay_samples; inst->delay.prev_mod = dly_mod; }
-    double dly_base_v = inst->delay.prev_base, dly_base_inc = ((double)delay_samples - dly_base_v) / frames;
-    double dly_mod_v  = inst->delay.prev_mod,  dly_mod_inc  = ((double)dly_mod - dly_mod_v) / frames;
-    inst->delay.prev_base = (float)delay_samples;
-    inst->delay.prev_mod  = dly_mod;
-
-    /* Per-block: recompute the wet head-bump biquad for the active voicing.
-     * EP-3 → 9.5 kHz @ +4 dB, Echorec → 4 kHz @ +1.5 dB, RE-201 → 6 kHz @ +0.5 dB.
-     * Computing once per block keeps cosf/sinf out of the per-sample loop.       */
-    biquad_set_peaking(&inst->delay.bump_l, voicing->bump_freq, voicing->bump_q,
-                       voicing->bump_gain_db, SAMPLE_RATE);
-    biquad_set_peaking(&inst->delay.bump_r, voicing->bump_freq, voicing->bump_q,
-                       voicing->bump_gain_db, SAMPLE_RATE);
 
     /* Slow continuous drift baseline — per-block update.
      * Denis-style slewed random walk: pick a new random target occasionally,
@@ -2131,19 +1865,10 @@ static void render_1969(void *instance, int16_t *out_lr, int frames) {
     attitude_process(&inst->attitude, drums, left, right, frames);
     kd_emt156_set(&inst->comp, inst->bus_comp_s, 0.0f, 0);
     kd_emt156_process(&inst->comp, left, right, frames);
+    echo_process(&inst->echo, inst->delay_type, echo_time, inst->delay_sync, inst->delay_fb_s, inst->delay_mix_s, left, right, frames);
 
     for (int i = 0; i < frames; i++) {
-        float dry_l = left[i], dry_r = right[i];
-
-        /* === Delay (insert: linear dry/wet crossfade) === */
-        float dly_l = 0.0f, dly_r = 0.0f;
-        dly_base_v += dly_base_inc;
-        dly_mod_v  += dly_mod_inc;
-        delay_process(&inst->delay, dry_l, dry_r, &dly_l, &dly_r,
-                      dly_base_v, inst->delay_fb_s, voicing, dly_mod_v);
-        float dly_dry = 1.0f - inst->delay_mix_s;
-        float post_dly_l = dry_l * dly_dry + dly_l * inst->delay_mix_s;
-        float post_dly_r = dry_r * dly_dry + dly_r * inst->delay_mix_s;
+        float post_dly_l = left[i], post_dly_r = right[i];
 
         /* === Reverb (insert: linear dry/wet crossfade) ===                    */
         float rev_in = (post_dly_l + post_dly_r) * 0.5f;
@@ -2174,11 +1899,9 @@ static void render_1969(void *instance, int16_t *out_lr, int frames) {
 
 /* Empties the 1969 engine a piece at a time after a switch: position in, next position out, -1 when done */
 static int engine_wash(kd_inst_t *inst, int pos, int bytes) {
-    int nd = (int)sizeof inst->delay, nr = (int)sizeof inst->reverb;
-    if (pos < nd) { int n = nd - pos < bytes ? nd - pos : bytes; memset((char *)&inst->delay + pos, 0, n); return pos + n; }
-    pos -= nd;
-    if (pos < nr) { int n = nr - pos < bytes ? nr - pos : bytes; memset((char *)&inst->reverb + pos, 0, n); return nd + pos + n; }
-    delay_init(&inst->delay); reverb_init(&inst->reverb); attitude_init(&inst->attitude); kd_emt156_init(&inst->comp, SAMPLE_RATE);
+    int nr = (int)sizeof inst->reverb;                        /* the echo needs none: its init makes the old tape unheard */
+    if (pos < nr) { int n = nr - pos < bytes ? nr - pos : bytes; memset((char *)&inst->reverb + pos, 0, n); return pos + n; }
+    echo_init(&inst->echo); reverb_init(&inst->reverb); attitude_init(&inst->attitude); kd_emt156_init(&inst->comp, SAMPLE_RATE);
     kd_drums_silence(&inst->drums);
     return -1;
 }
