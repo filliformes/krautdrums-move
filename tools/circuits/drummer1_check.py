@@ -13,10 +13,10 @@ def op():
     r = np.zeros(5, np.float32)
     for i, n in enumerate(NAMES): ok = L.kd_op(i, 1.0, P(r)); print("%-7s build %d  Ic %.3f mA  Vbe %.4f  Vbc %.3f  K %.3f V  caps %d" % (n, ok, *r))
     print("struct %d bytes; x86 us per block: 1 voice %.1f, 9 voices %.1f, 16 voices %.1f" % (L.kd_size(), *(L.kd_time(k, 400) for k in (1, 9, 16))))
-def tone(i):
+def tone(i):          # the circuit in fine steps: at 1/176400 the trapezoidal rule upsets the monostable
     from drummer1_voices_sim import full, TAU, V
     n = int(.25 * FS); o, k = np.zeros(n, np.float32), np.zeros(n, np.float32); L.kd_tone(i, 1.0, 1.0, 1.0, P(o), P(k), n); t = np.arange(n) / FS; name = NAMES[i]
-    trim = dict(bass=.85457, conga=.83350, tom1=.99286, tom2=.96711, claves=.85169, snare=float(os.environ.get("SNT", .84112)))[name]; c, st = full(name, trim); t0 = c.t; T, y = c.run(.12, 1 / 705600, ["o" if V[name]["co"] else "C", "K", "c2"], trap=False)        # fine steps: at 1/176400 the trapezoidal rule upsets the monostable; T = T - t0; r = y[:, 0] - y[-400:, 0].mean()
+    trim = dict(bass=.85457, conga=.83350, tom1=.99286, tom2=.96711, claves=.85169, snare=float(os.environ.get("SNT", .84112)))[name]; c, st = full(name, trim); t0 = c.t; T, y = c.run(.12, 1 / 705600, ["o" if V[name]["co"] else "C", "K", "c2"], trap=False); T = T - t0; r = y[:, 0] - y[-400:, 0].mean()
     s = T[y[:, 2] < 1.0][-1] if name != "snare" else 2.2e-4
     print("%s: strike node peak  C %.3f  circuit %.3f V" % (name, k.max(), y[:, 1].max())); a = cyc(t, o); b = [q for q in cyc(T - s, r, 40) if q[0] > -.05][:8]
     print("  C       " + " ".join("%5.1f:%.1f(%.3f/%.3f)" % q for q in a)); print("  circuit " + " ".join("%5.1f:%.1f(%.3f/%.3f)" % q for q in b))
