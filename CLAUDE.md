@@ -15,12 +15,12 @@ Mono up to the phaser. Only one echo and one reverb run, none when its Mix is 0.
 ## The drums in five lines
 Tuned drums are one-transistor phase-shift oscillators just under oscillation: the trim pot is the length, and All Decay moves it. Snare and cymbals gate one shared noise source. The cow bell is two oscillators that never stop. Drift scales the capacitors of a voice at each hit.
 `kd_stage.h` turns a parts list into matrices (nodal DK, trapezoidal, Ebers-Moll) on the audio thread: no allocation. States are deviations from the rest point. `bias` 1 = find the rest point, 2 = only capacitors changed.
-Ours, not Elka's: ring times at the default, `KD_BALANCE` (nine equal pots bury claves, bell and toms), velocity, the seven extra drums, All Decay, Drift, Density.
+Ours, not Elka's: ring times at the default, `KD_BALANCE` (nine equal pots bury claves, bell and toms), velocity, the seven extra drums, All Decay, Drift, Density, and Slow Rock's own count (six steps a beat, `slow_rock_step`) so that it fits a 4/4 set.
 
 ## Checks
 Docker container `kd-lab`, started by the scripts, stops by itself after 6 h (`bash tools/circuits/run.sh stop`).
 - one machine: `bash tools/circuits/run.sh "v72_check.py"` (also a80, synthi, phase90, emt156, ep3, echorec, re201, `reverb_check.py plate|chamber|bx20`, `drummer1_check.py tone 0..5|gate 0..2|bell|kit|colour`, `drummer1_rhythm_check.py`)
-- whole module: `bash tools/circuits/module.sh < tools/circuits/X.py` with engine_check, menu_check, kit_check, balance_check, knob_check, echo_check, reverb_in_module
+- whole module: `bash tools/circuits/module.sh < tools/circuits/X.py` with engine_check, menu_check, kit_check, balance_check, knob_check, echo_check, sync_check, reverb_in_module
 - `bash tools/circuits/fuzz.sh 20` (AddressSanitizer, UBSan)
 engine_check needs `/tmp/old.so` in the container: `git show 1d9dd17:src/dsp/krautdrums.c`, gcc `-O2 -shared -fPIC -ffast-math`.
 After any change to a machine: its check, then engine_check and menu_check.

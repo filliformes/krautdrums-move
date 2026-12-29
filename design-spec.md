@@ -177,10 +177,11 @@ The patterns come from the diode matrix (schematic). Step data: `drummer1-logic.
 
 - 16 rhythms in pad order: Waltz, Tango, Polka, Paso Doble, Swing, Slow, Beguine, Cha-Cha, Rumba, Samba, Mambo, Bossa-Nova, Rock, Slow Rock, Shake, R & Blues.
 - Right pads (notes 52 to 67) toggle them into 8 slots. Left pads (36 to 51) play the drums.
-- Waltz and Slow Rock close the 12-step link. Then the whole machine counts 12: steps 10 to 12 of a 16-step rhythm are lost, and step 9 plays rows 9 and 13.
+- Waltz closes the 12-step link. Then the other rhythms count 12 too: steps 10 to 12 of a 16-step rhythm are lost, and step 9 plays rows 9 and 13.
+- Slow Rock closes the same link on the machine. Here it has its own count (ours): 12 steps at six a beat, so two beats, twice in a 4/4 bar, snare on 2 and 4. The others keep four steps a beat and their full count. Both are read from one clock and meet on every beat. The price: Slow Rock shares no wires with the others.
 - Combined buttons share wires through closed contacts and diodes, so they can add hits. Apart from the 12-step case above, no hit is lost.
 - All rhythm hits are equally loud. There is no swing.
-- One step is a sixteenth note for every rhythm (ours for Slow Rock: its 12 steps are two dotted beats, so its bar lasts three quarter notes of the host). Sync counts 6 MIDI clock pulses per step.
+- One step is a sixteenth note, 6 MIDI clock pulses in Sync. A step of Slow Rock is a sixth of a beat, 4 pulses.
 
 ## 8. All Decay, Drift, Density
 
@@ -218,6 +219,7 @@ A photo of a board would settle the cow bell. A recording of Polka or Tango woul
 | `engine_check.py` | `Old` against the original build sample by sample, switching, state |
 | `menu_check.py`, `knob_check.py`, `balance_check.py`, `kit_check.py` | menus, loudness, CPU on the test machine |
 | `run.sh`, `module.sh`, `kdhost.py` | run them in a Docker container (image `analog-audit`) |
+| `sync_check.py` | where the rhythms fall against the host's beat |
 | `fuzz.sh`, `fuzz.c` | the whole module under AddressSanitizer and UBSan |
 
 ## 11. Module rules

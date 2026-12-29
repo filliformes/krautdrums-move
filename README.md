@@ -102,7 +102,8 @@ A press puts the rhythm in the first free slot of the Rhythms page. A second pre
 The 16 rhythms are the machine's own, read from its diode matrix.
 
 - All hits are equally loud. There is no accent and no swing.
-- Waltz and Slow Rock count 12 steps. With either one on, every other rhythm counts 12 steps too.
+- Waltz counts 12 steps, three beats. With it on, the other rhythms count 12 steps too, as on the machine.
+- Slow Rock is a 12/8 rhythm: it plays six steps a beat, so it fits a 4/4 set. The other rhythms keep their own speed beside it. On the machine, one counter drives them all.
 - Rhythms played together add up. Some buttons also share wires, so a combination can have extra hits, as on the machine.
 - The drawing has a gap on the Polka and Tango line. We chose the most likely wiring.
 

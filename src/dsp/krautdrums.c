@@ -316,6 +316,7 @@ typedef struct {
     int           clock_step;             /* 0..RHYTHM_CYCLE-1, advances at step rate */
     float         clock_phase;            /* 0..1, advances per-sample, wraps each step */
     float         clock_inc;              /* per-sample increment based on tempo */
+    int           slow_step, slow_sync;   /* Slow Rock's own step, 0..143, and the tempo mode it was counted in */
     int           sync_to_host;           /* 0 = free, 1 = sync (uses host MIDI clock) */
     int           midi_clock_pulses;      /* counter for 24 PPQN host clock */
 
@@ -409,20 +410,29 @@ static void update_clock_inc(kd_inst_t *inst) {
  * Sequencer step — fire all voices that should trigger on this step
  * ────────────────────────────────────────────────────────────────────────────── */
 
-static void sequencer_step(kd_inst_t *inst, int step) {
-    /* Derive the active-pattern mask from the 8 rhythm slots. Duplicates
-     * across slots collapse into one bit (OR semantics), so the user can
-     * safely set the same rhythm on multiple knobs without doubling triggers. */
-    uint32_t mask = 0;
+/* Slow Rock is a 12/8 rhythm: two beats of six steps. So that its bar fits a 4/4 set, it goes at six steps a beat while the
+ * others go at four; both are read from the same clock, so they meet on every beat. In the machine one counter drives all. [choice] */
+#define SLOW_ROCK 13
+static int slow_rock_step(const kd_inst_t *inst) {
+    if (inst->clock_step < 0) return -1;
+    if (inst->sync_to_host) return (inst->clock_step * 6 + (inst->midi_clock_pulses > 5 ? 5 : inst->midi_clock_pulses)) >> 2;   /* 4 clocks a step */
+    return (inst->clock_step * 3 + (int)(inst->clock_phase * 3.0f)) >> 1;
+}
+
+/* step: a new sixteenth, or -1. slow: a new step of Slow Rock, or -1 */
+static void sequencer_step(kd_inst_t *inst, int step, int slow) {
+    /* The 8 rhythm slots as a mask: the same rhythm in two slots counts once */
+    uint32_t mask = 0; uint16_t hits = 0;
     for (int s = 0; s < NUM_RHYTHM_SLOTS; s++) {
         int r = inst->rhythm_slots[s];
         if (r >= 0 && r < NUM_RHYTHMS) mask |= 1u << r;
     }
-    if (!mask) return;
 
-    /* The matrix knows one loudness. A 12-step rhythm shortens the count of all; buttons pressed together also share
+    /* The matrix knows one loudness. Waltz shortens the count of all to 12; buttons pressed together also share
      * their wires, as in the machine. Density is ours: the chance that a hit is played. */
-    uint16_t hits = kd_rhythm_step(mask, step % kd_rhythm_len(mask), 1);
+    uint32_t slow_rock = mask & (1u << SLOW_ROCK); mask &= ~(1u << SLOW_ROCK);
+    if (mask && step >= 0) hits |= kd_rhythm_step(mask, step % kd_rhythm_len(mask), 1);
+    if (slow_rock && slow >= 0) hits |= kd_rhythm_step(slow_rock, slow % 12, 1);
     for (int v = 0; v < 9; v++)
         if ((hits >> v & 1) && rand_unipolar() <= inst->density_s) voice_trigger(inst, v, 1.0f);
 }
@@ -725,6 +735,7 @@ static void on_midi(void *instance, const uint8_t *msg, int len, int source) {
         inst->clock_step = -1;
         inst->clock_phase = inst->sync_to_host ? 0.0f : 1.0f;
         inst->midi_clock_pulses = 5;
+        inst->slow_step = -1;
         return;
     }
     if (status == 0xFC) {
@@ -1432,14 +1443,19 @@ static void render_1969(void *instance, int16_t *out_lr, int frames) {
     /* === Sequencer and drums: the block is cut where a step falls === */
     float drums[BLOCK_SIZE]; int done = 0;
     if (frames > BLOCK_SIZE) frames = BLOCK_SIZE;
+    if (inst->slow_sync != inst->sync_to_host) { inst->slow_sync = inst->sync_to_host; inst->slow_step = slow_rock_step(inst); }   /* counted another way from here: no hit */
     for (int i = 0; i < frames; i++) {
+        int step = -1, slow = -1, now;
         if (!inst->sync_to_host) inst->clock_phase += inst->clock_inc;
         if (inst->clock_phase >= 1.0f) {
-            if (i > done) { kd_drums_render(&inst->drums, drums + done, i - done); done = i; }
             inst->clock_phase -= 1.0f;
-            inst->clock_step = (inst->clock_step + 1) % RHYTHM_CYCLE;
-            sequencer_step(inst, inst->clock_step);
+            step = inst->clock_step = (inst->clock_step + 1) % RHYTHM_CYCLE;
         }
+        now = slow_rock_step(inst);
+        if (now != inst->slow_step) slow = inst->slow_step = now;
+        if (step < 0 && slow < 0) continue;
+        if (i > done) { kd_drums_render(&inst->drums, drums + done, i - done); done = i; }
+        sequencer_step(inst, step, slow);
     }
     kd_drums_render(&inst->drums, drums + done, frames - done);
 
@@ -1488,7 +1504,7 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
         inst->fade_in = 0;
         if (leaving) {
             while (inst->wash >= 0) inst->wash = inst->engine_on ? engine_wash(inst, inst->wash, 1 << 22) : kdc_wash(inst->classic, inst->wash, 1 << 22);
-            if (inst->engine_on) kdc_clock_get(inst->classic, &inst->clock_step, &inst->clock_phase, &inst->midi_clock_pulses);
+            if (inst->engine_on) { kdc_clock_get(inst->classic, &inst->clock_step, &inst->clock_phase, &inst->midi_clock_pulses); inst->slow_step = slow_rock_step(inst); inst->slow_sync = inst->sync_to_host; }
             else kdc_clock_set(inst->classic, inst->clock_step, inst->clock_phase, inst->midi_clock_pulses);
             inst->engine_on = inst->engine; inst->fade_in = 1; inst->wash = 0;
         }
