@@ -1507,8 +1507,22 @@ static int engine_wash(kd_inst_t *inst, int pos, int bytes) {         /* echoes 
     return -1;
 }
 
+/* The Move's host rounds denormals to zero. A host on a Mac may not, and then silence costs more than sound: there the engine
+ * sets it for the time of its own block and puts back what it found. Nothing on the Move. KD_FLUSH: the same elsewhere, for tests */
+#if (defined(__APPLE__) || defined(KD_FLUSH)) && defined(__aarch64__)
+static inline uint64_t kd_flush_on(void) { uint64_t f, g; __asm__ volatile("mrs %0, fpcr" : "=r"(f)); g = f | (1ull << 24); __asm__ volatile("msr fpcr, %0" : : "r"(g)); return f; }
+static inline void kd_flush_back(uint64_t f) { __asm__ volatile("msr fpcr, %0" : : "r"(f)); }
+#elif (defined(__APPLE__) || defined(KD_FLUSH)) && defined(__SSE__)
+#include <xmmintrin.h>
+static inline uint64_t kd_flush_on(void) { unsigned f = _mm_getcsr(); _mm_setcsr(f | 0x8040u); return f; }
+static inline void kd_flush_back(uint64_t f) { _mm_setcsr((unsigned)f); }
+#else
+static inline uint64_t kd_flush_on(void) { return 0; }
+static inline void kd_flush_back(uint64_t f) { (void)f; }
+#endif
+
 static void render_block(void *instance, int16_t *out_lr, int frames) {
-    kd_inst_t *inst = (kd_inst_t *)instance; inst->played = 1;
+    kd_inst_t *inst = (kd_inst_t *)instance; inst->played = 1; uint64_t found = kd_flush_on();
     for (int at = 0; at < frames; at += BLOCK_SIZE) {
         int16_t *out = out_lr + 2 * at; int n = frames - at < BLOCK_SIZE ? frames - at : BLOCK_SIZE, leaving = inst->engine != inst->engine_on;
         if (inst->wash >= 0) inst->wash = inst->engine_on ? engine_wash(inst, inst->wash, 65536) : kdc_wash(inst->classic, inst->wash, 65536);
@@ -1524,6 +1538,7 @@ static void render_block(void *instance, int16_t *out_lr, int frames) {
             inst->engine_on = inst->engine; inst->fade_in = 1; inst->wash = 0;
         }
     }
+    kd_flush_back(found);
 }
 
 /* ──────────────────────────────────────────────────────────────────────────────

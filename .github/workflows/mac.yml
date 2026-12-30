@@ -1,0 +1,33 @@
+name: Mac build
+
+# The engine is also used outside the Move. This compiles it with Apple's clang on both kinds of Mac, plays it, and compares
+# the sound with the reference build (tools/port_check.c).
+on:
+  push:
+    paths: ['src/dsp/**', 'tools/port_check.*', '.github/workflows/mac.yml']
+  pull_request:
+    paths: ['src/dsp/**', 'tools/port_check.*', '.github/workflows/mac.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build and play
+        run: |
+          uname -m; cc --version | head -1
+          cc -O2 -ffast-math -o port_check tools/port_check.c src/dsp/krautdrums.c src/dsp/kd_classic.c -lm
+          ./port_check
+      - name: Universal library
+        run: |
+          cc -O2 -ffast-math -arch arm64 -arch x86_64 -dynamiclib -o krautdrums.dylib src/dsp/krautdrums.c src/dsp/kd_classic.c
+          lipo -info krautdrums.dylib; nm -gU krautdrums.dylib

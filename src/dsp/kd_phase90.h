@@ -28,6 +28,11 @@
 
 typedef float   kd_ph_v4 __attribute__((vector_size(16)));     /* {left, right} of one stage, {left, right} of the next */
 typedef int32_t kd_ph_i4 __attribute__((vector_size(16)));
+#ifdef __clang__                                               /* Macs: clang has no __builtin_shuffle */
+#define KD_PH_MIX(a, b, i, j, k, l) __builtin_shufflevector(a, b, i, j, k, l)
+#else
+#define KD_PH_MIX(a, b, i, j, k, l) __builtin_shuffle(a, b, (kd_ph_i4){i, j, k, l})
+#endif
 
 typedef struct {
     kd_ph_v4 x[2], z[2], ho;                                   /* JFET voltages, capacitors, output high-pass: volts */
@@ -46,9 +51,9 @@ KD_PH_INLINE float kd_ph_wave(float p) {
 }
 KD_PH_INLINE float kd_ph_wrap(float p) { return p - (float)(int)p; }
 KD_PH_INLINE kd_ph_v4 kd_ph_pair(float l, float r) { return (kd_ph_v4){l, r, l, r}; }
-KD_PH_INLINE kd_ph_v4 kd_ph_lo(kd_ph_v4 a) { return __builtin_shuffle(a, (kd_ph_i4){0, 1, 0, 1}); }
-KD_PH_INLINE kd_ph_v4 kd_ph_hi(kd_ph_v4 a) { return __builtin_shuffle(a, (kd_ph_i4){2, 3, 2, 3}); }
-KD_PH_INLINE kd_ph_v4 kd_ph_join(kd_ph_v4 a, kd_ph_v4 b) { return __builtin_shuffle(a, b, (kd_ph_i4){0, 1, 4, 5}); }
+KD_PH_INLINE kd_ph_v4 kd_ph_lo(kd_ph_v4 a) { return KD_PH_MIX(a, a, 0, 1, 0, 1); }
+KD_PH_INLINE kd_ph_v4 kd_ph_hi(kd_ph_v4 a) { return KD_PH_MIX(a, a, 2, 3, 2, 3); }
+KD_PH_INLINE kd_ph_v4 kd_ph_join(kd_ph_v4 a, kd_ph_v4 b) { return KD_PH_MIX(a, b, 0, 1, 4, 5); }
 KD_PH_INLINE kd_ph_v4 kd_ph_min(kd_ph_v4 a, kd_ph_v4 b) { kd_ph_i4 m = a < b; return (kd_ph_v4)(((kd_ph_i4)a & m) | ((kd_ph_i4)b & ~m)); }
 
 static void kd_phase90_init(kd_phase90_t *a, float fs) {
