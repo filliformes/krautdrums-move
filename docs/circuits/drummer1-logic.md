@@ -377,7 +377,7 @@ What the real machine does that the module's knobs cannot reach: the wiring of p
 
 ## 15. What is uncertain
 
-1. Feed of line P: Polka bass and long cymbal, Tango bass and snare (section 5). 70 / 25 / 5 %.
+1. Feed of line P: **settled** by a recording, four beats (`drummer1-recordings.md`).
 2. Bossa Nova's tom 2 contact: wired in the middle, open below. Silent as drawn; 30 % that a wire was forgotten, and no line is left over that could tell which steps.
 3. Units differ. This is the drawing of 2 March 1969; another unit may carry other patterns. Size unknown.
 4. Slowest tempo: 79 to 137 BPM between the assumptions on capacitors and breakdown. The letter in "100 KA" (law of the control) is not explained on the drawing.

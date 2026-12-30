@@ -50,15 +50,15 @@ Nine drums come from the machine. Seven more are the same circuits with other ca
 
 | # | Voice | How it makes sound | Level knob |
 |---|---|---|---|
-| 0 | Bass drum | phase-shift oscillator, about 55 Hz | Bass |
-| 1 | Conga | phase-shift oscillator, about 97 Hz | Conga |
-| 2 | Tom 1 | phase-shift oscillator, about 235 Hz | Tom 1 |
-| 3 | Tom 2 | phase-shift oscillator, about 290 Hz | Tom 2 |
-| 4 | Claves | phase-shift oscillator, about 2295 Hz | Claves |
-| 5 | Snare | oscillator (319 to 347 Hz) and noise | Snare |
+| 0 | Bass drum | phase-shift oscillator, about 63 Hz | Bass |
+| 1 | Conga | phase-shift oscillator, about 95 Hz | Conga |
+| 2 | Tom 1 | phase-shift oscillator, about 210 Hz | Tom 1 |
+| 3 | Tom 2 | phase-shift oscillator, about 279 Hz | Tom 2 |
+| 4 | Claves | phase-shift oscillator, about 2150 Hz | Claves |
+| 5 | Snare | oscillator (about 298 Hz) and noise | Snare |
 | 6 | Short cymbal | noise through a gate | Cymbals |
 | 7 | Long cymbal | noise through a longer gate | Cymbals |
-| 8 | Cow bell | two oscillators (1178 and 293 Hz) behind a gate | Cow Bell |
+| 8 | Cow bell | two oscillators (1065 and 265 Hz) behind a gate | Cow Bell |
 | 9 | Bass drum 2 | lower bass drum | Bass |
 | 10 | Tom 3 | high tom, made from Tom 2 | Tom 2 |
 | 11 | Conga 2 | higher conga | Conga |
@@ -70,6 +70,7 @@ Nine drums come from the machine. Seven more are the same circuits with other ca
 - A tuned drum is a one-transistor oscillator set just under the point where it would sing by itself. A hit makes it ring. The pitch glides a little on loud hits, as in the circuit.
 - One noise source feeds the snare and both cymbals. A snare hit takes some noise away from the cymbals.
 - All drums go through one output transistor, which bends on a full kit.
+- Pitch, length and balance were set from a recorded machine. Its drums are short and dry. Claves and cow bell are quiet, and their knobs go far higher. See [`drummer1-recordings.md`](docs/circuits/drummer1-recordings.md).
 
 ---
 
@@ -105,7 +106,7 @@ The 16 rhythms are the machine's own, read from its diode matrix.
 - Waltz counts 12 steps, three beats. With it on, the other rhythms count 12 steps too, as on the machine.
 - Slow Rock is a 12/8 rhythm: it plays six steps a beat, so it fits a 4/4 set. The other rhythms keep their own speed beside it. On the machine, one counter drives them all.
 - Rhythms played together add up. Some buttons also share wires, so a combination can have extra hits, as on the machine.
-- The drawing has a gap on the Polka and Tango line. We chose the most likely wiring.
+- The drawing has a gap on the Polka and Tango line. A recording of a real machine settled it: four bass drums a bar.
 
 ---
 
@@ -128,7 +129,7 @@ Eight level knobs, 0 to 1: Bass, Conga, Tom 1, Tom 2, Claves, Snare, Cow Bell, C
 | 5 | Reverb Dcy | Plate: damping plate. Spring: decay remote. Chamber: absorbent in the room |
 | 6 | Reverb Tone | Plate: bass cut. Spring: capacitors the manual allows to change. Chamber: send high-pass |
 | 7 | Bus Comp | 0 is bypass. Middle is the manual's setting for popular music |
-| 8 | All Decay | rings 1 to 16 times longer |
+| 8 | All Decay | 0 is the length of a real machine: short. 1 is 100 times longer |
 
 Menu only: **Delay Sync** (Free, Synced), **Delay Type** (Tape, Magnetic, Space), **Reverb Mode** (Plate, Spring, Chamber).
 

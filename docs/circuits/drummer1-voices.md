@@ -82,7 +82,7 @@ Gain 75. Second harmonic -31 dB at 30 mV on the bus, -24 at 60, -16 at 120, hard
 | Strike capacitor, resistor, collector load, monostable coupling capacitor, strike diodes | **model**: `kd_strike`, `kd_clamp` |
 | Monostable transistors, base dividers, 1 nF, trigger network | **lumped**: hold times and the charge left in the strike capacitor. The 3 ms wait before the strike is left out on purpose: it would only be latency |
 | Gate transistors, reservoirs, diodes, bias, input and output capacitors | **model**: `kd_build_gate`, two sets of matrices (emptying, filling) |
-| Noise transistor and two amplifiers | **lumped**: `kd_noise`: only the negative peaks pass the first amplifier, which rests saturated; high-pass, second clip, high-pass; trimmer = `noise_level` |
+| Noise transistor and two amplifiers | **lumped**: `kd_noise`: white noise and the two high-passes, no clipping (recordings); trimmer = `noise_level` |
 | Cow bell oscillator 1, gate, mix network | **model**; oscillator 2 **lumped**: its measured wave |
 | Nine 50k pots, nine mixing resistors, input of the follower | **model**: `kd_drums_levels`, including the loading of one pot by the others |
 | Follower | **none**: 2.1 mA against 0.05 mA of signal, distortion under -80 dB [derived] |
@@ -107,13 +107,13 @@ Gain 75. Second harmonic -31 dB at 30 mV on the bus, -24 at 60, -16 at 120, hard
 
 1. **The cow bell's trigger does not work as drawn.** The diode at the first transistor takes its base current, so the monostable has no rest state. A search of 11 300 altered circuits leaves one wiring that works: the first transistor's emitter to
    ground, with 0.68 µF instead of 0.068 at the second (or 56 ohms instead of 56k). The code follows that envelope within 3 dB (20 ms open, then a tail), and lets the drawn bias leak die away after the hit. A photo of the board would settle it.
-2. Factory position of the trim pots: not on the drawing. Ring times are by ear [choice]: 75, 75, 85, 70, 9 and 30 ms time constant.
-3. Gain of the TJ 102 (no data sheet found): 50. At 300 the long cymbal would swell instead of strike; from 30 to 100 it behaves, 3 to 6 dB apart in the tail [sim].
-4. The cymbals' output capacitor is printed 0,033 nF; 33 nF would be 17 dB louder and darker. The claves' mixing resistor reads 8 M; 3 M is possible (+8.5 dB).
+2. Position of the trim pots: not on the drawing. Now from a recorded machine: `drummer1-recordings.md`. The table above was made with the older rings by ear (75, 75, 85, 70, 9 and 30 ms).
+3. Gain of the TJ 102 (no data sheet found): about 110, from the recorded fades. 50 was assumed before.
+4. The cymbals' output capacitor is printed 0,033 nF; 33 nF would be 17 dB louder and darker. The claves' mixing resistor reads 8 M; the recording supports 3 M (+8.5 dB).
 5. Breakdown voltage of the transistors (7.5 V assumed) sets the monostable times within about 20 %.
-6. Level of the noise at its trimmer: 0.25 V [choice].
+6. Level of the noise at its trimmer: 0.44 V, from the recorded snare.
 
 ## What is ours, not Elka's
 
 Bass 2, Tom 3, Conga 2, Claves 2, Snare 2, Mid cymbal and Cow Bell 2 are the same circuits with all capacitors scaled. Velocity scales the strike over 10 dB: the machine has one loudness.
-All Decay moves the trim pot: 16 times the ring just below oscillation. Drift is a small change of all capacitors.
+All Decay moves the trim pot: up to 100 times the ring, just below oscillation. Drift is a small change of all capacitors.

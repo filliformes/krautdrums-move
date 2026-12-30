@@ -37,10 +37,10 @@ The menu entry `Engine` (General page, menu only) picks `1969` (default) or `Old
 drums + output transistor -> V72 -> A80 -> HPF, Body, Air -> Synthi filter      (mono)
   -> two Phase 90 (stereo from here) -> EMT 156
   -> echo: EP-3 | Echorec | RE-201 -> reverb: EMT 140 | BX 20 | chamber
-  -> M.Volume x 0.38 -> soft limiter -> out
+  -> M.Volume x 0.63 -> soft limiter -> out
 ```
 
-- The factor 0.38 matches the loudness of `Old` over the 16 rhythms (ours).
+- The factor 0.63 matches the loudness of `Old` over the 16 rhythms (ours).
 - Echoes are mono machines: they take (L+R)/2. Delay Mix is a crossfade.
 - Reverbs take mono and give stereo. Reverb Mix is a crossfade.
 - One echo and one reverb run at a time. None runs at Mix 0. A change of type fades the wet signal first.
@@ -50,7 +50,7 @@ drums + output transistor -> V72 -> A80 -> HPF, Body, Air -> Synthi filter      
 
 | Stage | Gives | Basis | Page | Code |
 |---|---|---|---|---|
-| Drum board DR3, output DR5 | the drums, the mix bus, a gain of 75 that bends | schematic | `drummer1-voices.md`, `drummer1-independent.md` | `kd_drummer1.h`, `kd_stage.h` |
+| Drum board DR3, output DR5 | the drums, the mix bus, a gain of 75 that bends | schematic | `drummer1-voices.md`, `drummer1-independent.md`, `drummer1-recordings.md` | `kd_drummer1.h`, `kd_stage.h` |
 | Clock, counter, diode matrix | the 16 rhythms and their combinations | schematic | `drummer1-logic.md` | `kd_rhythm.h` |
 | Telefunken V72 | clean up to its rating, then coil and bias effects | schematic | `v72.md` | `kd_v72.h` |
 | Studer A80 | tape curve, treble that saturates first, head bump | schematic, data sheets | `a80.md` | `kd_tape.h` |
@@ -72,7 +72,7 @@ The phaser pair is ours: the machine is mono. HPF (Butterworth), Body (low shelf
 
 The eight knobs are the machine's 50k level pots, with the loading of one pot by the others (schematic). Bass drives Bass 1 and 2, Conga both congas, Tom 2 drives Tom 2 and Tom 3, Claves both claves, Snare both snares, Cow Bell both bells, Cymbals all three cymbals. Tom 1 is alone.
 
-The machine with equal pots buries claves, cow bell and toms. Fixed factors per drum (`KD_BALANCE`) balance the kit at the default knobs (ours).
+With the knobs at their defaults, the kit has the balance of a recorded machine with all its pots at full (`drummer1-recordings.md`). Claves and Cow Bell are quiet there, so their knobs reach 13 and 11 dB higher at the top (ours).
 
 ### FX page
 
@@ -145,25 +145,25 @@ The tuned drums are **not** bridged-T resonators. Each is a one-transistor phase
 
 | # | Voice | Pitch | What makes the length | Made from |
 |---|---|---|---|---|
-| 0 | Bass drum | 55 Hz | trim pot, factory ring 75 ms | machine |
-| 1 | Conga | 97 Hz | trim pot, 75 ms | machine |
-| 2 | Tom 1 | 235 Hz | trim pot, 85 ms | machine |
-| 3 | Tom 2 | 290 Hz | trim pot, 70 ms | machine |
-| 4 | Claves | 2295 Hz | trim pot, 9 ms; a second transistor clips | machine |
-| 5 | Snare | 319 to 347 Hz + noise | tone: trim pot, 30 ms; noise: gate reservoir 5 µF | machine |
+| 0 | Bass drum | 63 Hz | trim pot, ring 11 ms | machine |
+| 1 | Conga | 95 Hz | trim pot, 20 ms | machine |
+| 2 | Tom 1 | 210 Hz | trim pot, 7 ms | machine |
+| 3 | Tom 2 | 279 Hz | trim pot, 9 ms | machine |
+| 4 | Claves | 2150 Hz | trim pot, 1.4 ms; a second transistor clips | machine |
+| 5 | Snare | 298 Hz + noise | tone: trim pot, 12 ms; noise: gate reservoir | machine |
 | 6 | Short cymbal | noise | gate reservoir 10 µF | machine |
 | 7 | Long cymbal | noise | gate reservoir 25 µF | machine |
-| 8 | Cow bell | 1178 and 293 Hz | gate that closes after the trigger | machine |
-| 9 | Bass drum 2 | about 46 Hz | as bass drum | bass, capacitors x 1.19 |
-| 10 | Tom 3 | about 598 Hz | as Tom 2 | Tom 2, x 0.484 |
-| 11 | Conga 2 | about 142 Hz | as conga | conga, x 0.685 |
-| 12 | Claves 2 | about 2909 Hz | as claves | claves, x 0.789 |
-| 13 | Snare 2 | about 364 Hz + noise | as snare | tone x 0.877, gate reservoir x 0.8 |
+| 8 | Cow bell | 1065 and 265 Hz | gate that closes after the trigger | machine |
+| 9 | Bass drum 2 | about 54 Hz | as bass drum | bass, capacitors x 1.19 |
+| 10 | Tom 3 | about 575 Hz | as Tom 2 | Tom 2, x 0.484 |
+| 11 | Conga 2 | about 139 Hz | as conga | conga, x 0.685 |
+| 12 | Claves 2 | about 2710 Hz | as claves | claves, x 0.789 |
+| 13 | Snare 2 | about 330 Hz + noise | as snare | tone x 0.877, gate reservoir x 0.8 |
 | 14 | Middle cymbal | noise | shorter gate | long cymbal, gate reservoir x 0.42 |
-| 15 | Cow Bell 2 | about 1406 and 350 Hz | as cow bell | both oscillators x 0.838 |
+| 15 | Cow Bell 2 | about 1271 and 316 Hz | as cow bell | both oscillators x 0.838 |
 
 - Voices 9 to 15 are ours. Their pitches are the machine pitch divided by the capacitor factor.
-- The factory ring times are by ear (ours): the drawing does not give the trim positions.
+- Pitches and rings are those of a recorded machine: the drawing gives nominal parts and no trim positions. See `drummer1-recordings.md`.
 - A loud hit starts sharp and glides down. This comes out of the transistor model, not from an envelope.
 - One noise transistor and two amplifiers feed the snare and both cymbals. While the snare gate conducts, it takes a quarter of the noise from the cymbals. The noise level is ours.
 - A gate transistor charges its own reservoir, so the noise closes itself.
@@ -185,7 +185,7 @@ The patterns come from the diode matrix (schematic). Step data: `drummer1-logic.
 
 ## 8. All Decay, Drift, Density
 
-**All Decay** (ours, acting on real parts). It moves each trim pot closer to oscillation: 1 to 16 times the factory ring, as 1 + 15 x knob. On snare and cymbals it also scales the gate reservoir by that factor to the power 0.7. The cow bell does not change. Sounding drums are retuned a few per block.
+**All Decay** (ours, acting on real parts). It moves each trim pot closer to oscillation: 1 to 100 times the machine's ring, as 100 to the power of the knob. The snare's tone stops at 4 times. On snare and cymbals it also scales the gate reservoir, by the same factor to the power 0.44. The cow bell does not change. Sounding drums are retuned a few per block.
 
 **Drift** (ours). Drift scales the capacitors of a voice, so the pitch moves.
 
@@ -199,15 +199,17 @@ The patterns come from the diode matrix (schematic). Step data: `drummer1-logic.
 | Doubt | What the code does |
 |---|---|
 | The cow bell trigger does not work as drawn | first transistor's emitter to ground and 0.68 µF at the second, the one wiring found that works (56 ohms for 56k would also). The bias leak fades after the hit (ours) |
-| Line P (Polka bass and long cymbal, Tango bass and snare) has no source on the drawing | fed on the four beats, about 70 % likely. The other reading is the two half bars |
-| Trim pot factory positions are not on the drawing | ring times by ear |
-| Claves mixing resistor reads 8 M, could be 3 M | 3 M |
+| Some drums of five rhythms do not sound on the recorded machine | played, as drawn |
+| Trim positions differ from machine to machine, up to 7 times in ring | one recorded machine |
+| The short cymbal needs a 25k load that is not on the drawing | in the code; cause unknown |
+| The toms strike 7 to 9 dB harder than the drawn parts give | a level factor |
+| Claves mixing resistor reads 8 M, could be 3 M | 3 M, which the recording supports |
 | Cymbal output capacitor is printed 0,033 nF | 33 pF |
 | Gain of the noise transistor, breakdown voltages | assumed values |
 | Bossa-Nova tom 2 contact | silent, as drawn |
 | Units differed from one another | this is the drawing of 2 March 1969 |
 
-A photo of a board would settle the cow bell. A recording of Polka or Tango would settle line P.
+A photo of a board would settle the cow bell's trigger. Its sound matches the recordings.
 
 ## 10. Tests (`tools/circuits`)
 
@@ -216,6 +218,7 @@ A photo of a board would settle the cow bell. A recording of Polka or Tango woul
 | `*_sim.py`, `csim.c` | reference simulations of the circuits |
 | `*_check.py` | compare the C code with the references, and test the module |
 | `drummer1_check.py`, `drummer1_rhythm_check.py` | drums and rhythms against the circuit |
+| `drummer1_recording_check.py`, `decay_check.py` | drums against a recorded machine; All Decay over its range |
 | `engine_check.py` | `Old` against the original build sample by sample, switching, state |
 | `menu_check.py`, `knob_check.py`, `balance_check.py`, `kit_check.py` | menus, loudness, CPU on the test machine |
 | `run.sh`, `module.sh`, `kdhost.py` | run them in a Docker container (image `analog-audit`) |
