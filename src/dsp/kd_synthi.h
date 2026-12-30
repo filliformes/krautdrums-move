@@ -29,6 +29,7 @@ typedef struct {
     float y[4], w, gl, dc;                                     /* C36 C35 C34 C33 as the distance from rest, C37, C38, C39 */
     float ua[3][2], ub[3][2], da[3][2], db[3][2];              /* half-band allpasses, up and down: {last in, last out} */
     float c[8], t[8];                                          /* now, and at the end of the block: g, k, sc, output gain, k cg, k (cx - cg), wc kd, wc */
+    float in, in_t;                                            /* gain before the input pair, now and at the end of the block */
     uint32_t seed;
 } kd_synthi_t;
 
@@ -38,7 +39,7 @@ static void kd_synthi_raw(kd_synthi_t *a, float F, float r, float go, int snap) 
     float Rq = Rf < 337.0f ? 337.0f : Rf > 2600.0f ? 2600.0f : Rf, q = 6.75f * 18033.0f / 1011.0f * Rq / (18033.0f + Rq), cg = 0.0258f * q, cx = 0.41f * Rq / (Rq + 18033.0f) * q;
     t[0] = g * (1.0f / 0.9337f); t[1] = k; t[2] = 1.0f / (1.0f + 2.26e-9f * F * (1630.0f + 18033.0f * Rf / (18033.0f + Rf))); t[3] = go;
     t[4] = k * cg; t[5] = k * (cx - cg); t[7] = 1.0f / (4.41f * (18033.0f + Rf)); t[6] = t[7] * (107.0f - k);
-    if (snap) memcpy(a->c, t, sizeof a->c);
+    a->in_t = 1.0f; if (snap) { memcpy(a->c, t, sizeof a->c); a->in = 1.0f; }
 }
 
 /* once per block. Cutoff is the frequency at which the filter sings; above 8000 it opens faster, 15000 = 40 kHz.
@@ -52,6 +53,9 @@ static void kd_synthi_set(kd_synthi_t *a, float cutoff_hz, float reso, int snap)
     if (R < 0.2f) go *= (1.0f + 17.8f * R) * (1.0f / 4.56f);        /* under the machine's own minimum (0.20) the resonance goes on falling, at the same loudness */
     if (R > 0.8f) { float d = R - 0.8f, Fl = F < 8000.0f ? F : 8000.0f, th = 1.0f + 7.7e-6f * Fl - 1.25f / F; r += (th - 0.9875f * 0.953f) * (d * d) * (1.0f / (0.153f * 0.153f)) * (Fl / F); }
     kd_synthi_raw(a, F, r, go, snap);
+    /* The machine loses everything under the cutoff as the resonance comes up, 1 / (1 + 25.8 r): 13 dB over the knob. Here the input rises by as much, so
+     * bass and loudness stay where they are at 0.20 [choice]. Before the input pair, not after the filter: the ladder then holds the peak by itself */
+    if (R > 0.2f) { a->in_t = (1.0f + 25.8f * r) * (1.0f / (1.0f + 25.8f * 0.1975f)); if (snap) a->in = a->in_t; }
 }
 
 static void kd_synthi_init(kd_synthi_t *a, float fs) { (void)fs; memset(a, 0, sizeof *a); a->seed = 1969u; kd_synthi_set(a, 15000.0f, 0.2f, 1); }
@@ -104,16 +108,17 @@ static void kd_synthi_process(kd_synthi_t *s, float *x, int n) {
     const float iR = 1.0f / 2147483648.0f; kd_synthi_t a = *s; kd_synthi_v4 y, c0, c1, t0, t1, d0, d1; float per = 1.0f / (float)n;
     memcpy(&y, a.y, 16); memcpy(&c0, a.c, 16); memcpy(&c1, a.c + 4, 16); memcpy(&t0, a.t, 16); memcpy(&t1, a.t + 4, 16); d0 = (t0 - c0) * per; d1 = (t1 - c1) * per;
     float g = a.c[0], gq = a.t[0] == g ? 1.0f : powf(a.t[0] / g, per);            /* Cutoff moves by equal intervals, the rest in straight lines */
+    float in = a.in, din = (a.in_t - in) * per;
     for (int i = 0; i < n; i++) {
-        c0 += d0; c1 += d1; g *= gq; float K = c0[1] + c1[0] * a.gl, Kc = c1[1], sc = c0[2];
+        in += din; c0 += d0; c1 += d1; g *= gq; float K = c0[1] + c1[0] * a.gl, Kc = c1[1], sc = c0[2];
         a.seed = a.seed * 1664525u + 1013904223u;
-        float u = x[i] * 1.330948f + (float)(int32_t)a.seed * (KD_SYNTHI_HISS * iR);       /* 0.35 V * 0.1966 / 51.7 mV */
+        float u = x[i] * in * 1.330948f + (float)(int32_t)a.seed * (KD_SYNTHI_HISS * iR);       /* 0.35 V * 0.1966 / 51.7 mV */
         float ua = kd_synthi_ap(0.0628249251f, 0.4243985502f, 0.7818857566f, a.ua, u), ub = kd_synthi_ap(0.2238163974f, 0.6165594354f, 0.9274844554f, a.ub, u);
         float v1 = kd_synthi_core(&y, ua - a.w, g, K, Kc, sc), v2 = kd_synthi_core(&y, ub - a.w, g, K, Kc, sc);
         float o = 0.5f * (kd_synthi_ap(0.2238163974f, 0.6165594354f, 0.9274844554f, a.db, v1) + kd_synthi_ap(0.0628249251f, 0.4243985502f, 0.7818857566f, a.da, v2));
         a.w += c1[2] * v2 - c1[3] * a.w; a.gl += 0.004388f * (v2 - a.gl); a.dc += 2.835e-4f * (o - a.dc); x[i] = c0[3] * (o - a.dc);
     }
-    memcpy(a.y, &y, 16); memcpy(a.c, a.t, sizeof a.c);
+    memcpy(a.y, &y, 16); memcpy(a.c, a.t, sizeof a.c); a.in = a.in_t;
     /* every limit in the loop is hard, so only a broken input can get here: looked for in the bits, -ffast-math does not know NaN */
     float sum = fabsf(a.w) + fabsf(a.dc) + fabsf(a.gl); uint32_t bits; for (int i = 0; i < 4; i++) sum += fabsf(a.y[i]);
     for (int i = 0; i < 3; i++) sum += fabsf(a.ua[i][1]) + fabsf(a.ub[i][1]) + fabsf(a.da[i][1]) + fabsf(a.db[i][1]);

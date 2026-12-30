@@ -55,6 +55,8 @@ Revision: the later production of the same drawing (BC169C transistors, R288 fit
 | Noise at the output | under 5 mVpp allowed; 65 µV rms computed with the filter open, -97 dBFS in our units | [read], [derived] |
 
 **Bass loss.** The passband is A/(1 + loop): there is no compensation in the machine, as in any ladder. From Response 0 (share 0.20) to the threshold the bass falls 12.9 dB; today's code loses 9 dB from Reso 0.20 to 1.
+**In the module the bass is given back** since 2026-12-30 [choice]: the input rises by (1 + 25.8 r) / 6.1 above Reso 0.20. Measured: within 0.2 dB at 60 Hz from Cutoff 1000 up, 0.6 dB at 300, also while the knob moves.
+Before the input pair and not after the filter: both hold the bass, but at Reso 1 the singing then comes out 4 to 7 dB up instead of 17 to 19, because the ladder limits it by itself.
 
 **The ladder and the input pair cancel in the bass.** The pair is a tanh, the three top diodes are its inverse. Well under the cutoff the ladder is a plain gain of 5.26, whatever the level. The distortion
 lives where the capacitors take the current: around and above the ring frequency.
@@ -190,7 +192,7 @@ the filter at maximum: its clip and its second harmonic (-40 dB at level 1.0) be
 **Reso.** Response at 0 is taken as r = 0.1975, today's Reso 0.20 (section 7, point 1). Below 0.20 the machine has nothing left; the recipe holds the filter there and only keeps today's level law. Up to 1.0 the share is today's (0.9875 at the end), so no saved set starts
 to whistle. *For the author to choose:* let the last 5 % run to r = 1.3. It then sings, about 1.3 Vpp, -20 dBFS peak.
 
-**Level.** Go keeps today's bass level at the default (-4.9 dB). It then falls 12.9 dB to the end of the knob, 4 dB more than today.
+**Level.** Go keeps today's bass level at the default (-4.9 dB). It then falls 12.9 dB to the end of the knob, 4 dB more than today. (Without the compensation of section 2.)
 
 ## 6. Acceptance numbers for the C code
 

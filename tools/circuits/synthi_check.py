@@ -5,7 +5,8 @@ FS = 44100; FP = C.POINTER(C.c_float); HERE = os.path.dirname(os.path.abspath(__
 SRC = '''#include "kd_synthi.h"
 static kd_synthi_t a;
 float unity(void) { return KD_SYNTHI_UNITY; }
-void start(float fc, float reso) { kd_synthi_init(&a, 44100); kd_synthi_set(&a, fc, reso, 1); }
+void knobs(float fc, float reso) { kd_synthi_init(&a, 44100); kd_synthi_set(&a, fc, reso, 1); }          /* as in the module */
+void start(float fc, float reso) { knobs(fc, reso); a.in = a.in_t = 1.0f; }                             /* as in the machine: the bass is not given back */
 void raw(float F, float r) { kd_synthi_init(&a, 44100); kd_synthi_raw(&a, F, r, KD_SYNTHI_GO * KD_SYNTHI_UNITY, 1); }          /* no knobs: ring frequency and share */
 void run(float *x, int n) { for (int i = 0; i < n; i += 128) kd_synthi_process(&a, x + i, n - i < 128 ? n - i : 128); }
 /* one knob position per block, block lengths given */
@@ -28,6 +29,7 @@ ptr = lambda a, t=C.c_float: a.ctypes.data_as(C.POINTER(t))
 def go(x): o = np.array(x, np.float32); L.run(ptr(o), len(o)); return o.astype(float)
 def run(x, fc, reso): L.start(fc, reso); return go(x)
 def raw(x, F, r): L.raw(F, r); return go(x)
+def module(x, fc, reso): L.knobs.argtypes = [C.c_float, C.c_float]; L.knobs(fc, reso); return go(x)
 def moves(x, ln, fc, re): o = np.array(x, np.float32); ln, fc, re = np.asarray(ln, np.int32), np.asarray(fc, np.float32), np.asarray(re, np.float32); L.moves(ptr(o), ptr(ln, C.c_int), ptr(fc), ptr(re), len(ln)); return o.astype(float)
 def before_highpass(y): return y + np.cumsum(y) * 2.835e-4 / (1 - 2.835e-4)          # undoes the 2 Hz high-pass exactly
 def line(what, got, want, tol): print("  %-4s %-66s %9.3f  wanted %8.3f +-%g" % ("ok" if judge(abs(got - want) <= tol) else "FAIL", what, got, want, tol))
@@ -151,5 +153,13 @@ def cost():
         return best / len(x)
     print("  default %.0f, Cutoff 4000 Reso 0.6 %.0f, Cutoff 1000 Reso 0.2 %.0f, singing at 8000 %.0f, noise +20 dBFS wide open (worst) %.0f, silence %.0f" % (ns(x, 15000, .2), ns(x, 4000, .6), ns(x, 1000, .2), ns(x, 8000, 1.), ns(np.array(10 * np.random.default_rng(1).uniform(-1, 1, FS), np.float32), 15000, 1.), ns(0 * x, 15000, .2))); print("  aarch64: " + ARM)
 
+def bass():
+    print("\nBass against Reso, as in the module: 60 Hz, dB against Reso 0.2. In brackets the machine without the compensation"); t = np.arange(FS) / FS; R = (.2, .4, .6, .8, .9); f60 = np.exp(-2j * np.pi * 60 * t[FS // 2:])
+    lv = lambda y: db(abs(np.mean(y[FS // 2:] * f60)) * 2)
+    for fc, tol in ((300, 1.), (1000, .3), (3000, .3), (8000, .3), (15000, .3)):
+        for A in (.02, .4): x = A * np.sin(2 * np.pi * 60 * t); g = [lv(module(x, fc, r)) for r in R]; m = [lv(run(x, fc, r)) for r in R]; under("Cutoff %5d level %.2f: %s" % (fc, A, " ".join("%+.1f(%+.1f)" % (a - g[0], b - m[0]) for a, b in zip(g[1:], m[1:]))), max(abs(a - g[0]) for a in g), tol)
+    x = .4 * np.sin(2 * np.pi * 60 * t); y = module(x, 3000, .8); h = lambda k: abs(np.mean(y[FS // 2:] * np.exp(-2j * np.pi * 60 * k * t[FS // 2:]))) * 2; under("60 Hz at 0.4, Reso 0.8: harmonics 2 to 6 under the tone, dB", db(np.sqrt(sum(h(k) ** 2 for k in range(2, 7))) / h(1)), -30)
+    n = 344 * 128; x = .4 * np.sin(2 * np.pi * 60 * np.arange(n) / FS); r = np.interp(np.arange(344), [0, 60, 200, 344], [.2, .2, .9, .9]); y = moves(x, [128] * 344, [3000.] * 344, r); e = [y[i:i + 1470].std() for i in range(4 * 1470, n - 1470, 1470)]; under("Reso turned from 0.2 to 0.9 in 0.4 s: the bass moves by, dB", db(max(e) / min(e)), .6)
+
 if __name__ == "__main__":
-    small(); sines(); others(); knob(); reference(); sweeps(); abuse(); cost(); print("\nALL OK, %d numbers" % tests if not bad else "\n%d FAIL of %d. Table numbers missed: %d, of them missed by the numpy recipe in the same way: %d" % (bad, tests, missed, explained))
+    small(); sines(); others(); knob(); bass(); reference(); sweeps(); abuse(); cost(); print("\nALL OK, %d numbers" % tests if not bad else "\n%d FAIL of %d. Table numbers missed: %d, of them missed by the numpy recipe in the same way: %d" % (bad, tests, missed, explained))

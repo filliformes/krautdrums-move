@@ -106,7 +106,7 @@ Eight slots, see section 7.
 | HPF | 30 to 500 Hz | none |
 | Body, Air | -6 to +6 dB | none |
 | Cutoff | 100 to 15000 | Synthi frequency dial. Above 8000 it rises faster, to fully open (ours) |
-| Reso | 0 to 1 | Synthi Response. 0.20 is Response 0. Below, resonance keeps falling (ours). The top stops short of singing |
+| Reso | 0 to 1 | Synthi Response. 0.20 is Response 0. Below, resonance keeps falling (ours). It sings from 0.95. The machine loses 13 dB of everything under the cutoff over the knob: the input makes up for it (ours) |
 | Phaser | 0 to 1 | dry/phased amount and speed 0.05 to 0.6 Hz (ours; the pedal has speed only) |
 | All Decay | 0 to 1 | trim pots of the drums (section 8) |
 

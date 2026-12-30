@@ -150,7 +150,7 @@ The chain before the effects. It is mono up to the phaser.
 | 3 | Body | low shelf at 80 Hz, -6 to +6 dB |
 | 4 | Air | high shelf at 6 kHz, -6 to +6 dB |
 | 5 | Cutoff | Synthi filter, 100 to 15000 |
-| 6 | Reso | filter resonance. 0.20 is the machine's minimum setting |
+| 6 | Reso | filter resonance. 0.20 is the machine's minimum setting. The bass stays, where the machine loses it |
 | 7 | Phaser | two Phase 90: mix and speed (0.05 to 0.6 Hz) |
 | 8 | All Decay | 0 is the length of a real machine: short. 1 is 100 times longer |
 
