@@ -85,7 +85,7 @@ static inline int kd_ep3_clear(kd_ep3_t *e, int pos) { return kd_deck_clear(&e->
  *   seconds   time of the echo, 0.010 to 4.09 (the machine: 0.060 to 0.600; beyond, the same tape with a longer rail)
  *   feedback  0..1, Echo Sustain: 0.39 of its turn up to 0.9, the rest in the last tenth. Runs away from 0.9
  *   body      0..1, record trimmer; lower thins the first echo only. Default 1
- *   preamp    1 = the machine's own dry path in `dry` (it takes 11 dB at 10 kHz). Default 0
+ *   preamp    1 = the machine's own dry path in `dry` (it takes 11 dB at 10 kHz). The module always sets 1
  *   leak      1 = the output mixer sends the echo back 14 dB down, also at feedback 0, as the machine does; 0 = feedback 0 is one echo. Default 1
  *   wobble    1 = the machine's speed error, 0.11 % rms; 0 = none. Default 1
  *   glide     1 = a hand on the slider, 60 ms; 0 = 50 ms. Default 1

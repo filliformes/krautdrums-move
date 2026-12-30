@@ -5,7 +5,7 @@ A drum machine for Ableton Move (Schwung sound generator, `plugin_api_v2_t`, C, 
 ## Two engines
 - **1969** (default): every machine modelled from its schematic. One header per machine in `src/dsp/`, one page in `docs/circuits/` (sources, every part with a verdict, recipe, acceptance numbers, doubts), one check in `tools/circuits/`.
 - **Old**: the instrument before that, whole, in `src/dsp/kd_classic.c`. **Never edit it**: `tools/circuits/engine_check.py` proves it bit-identical to the original build. Sets saved before the switch open on Old.
-- `Engine` is in the General menu. `krautdrums.c` is the shell: parameters, menus, state (42 fields, then 14 machine options), pads, clock, order of the chain, switch.
+- `Engine` is in the General menu. `krautdrums.c` is the shell: parameters, menus, state (42 fields, then 14 machine options; the 8th, once EP Preamp, is a fixed 1: keep its place), pads, clock, order of the chain, switch.
 
 ## Chain of the 1969 engine
 drums (`kd_drummer1.h` on the solver `kd_stage.h`; rhythms `kd_rhythm.h`) -> V72 (`kd_v72.h`, Drive) -> A80 (`kd_tape.h`, Tape) -> HPF, Body, Air -> Synthi filter (`kd_synthi.h`) -> two Phase 90 (`kd_phase90.h`), stereo from here ->
@@ -21,7 +21,7 @@ Ours, not Elka's: velocity, the seven extra drums, All Decay, Drift, Density, an
 ## Checks
 Docker container `kd-lab`, started by the scripts, stops by itself after 6 h (`bash tools/circuits/run.sh stop`).
 - one machine: `bash tools/circuits/run.sh "v72_check.py"` (also a80, synthi, phase90, emt156, ep3, echorec, re201, `reverb_check.py plate|chamber|bx20`, `drummer1_check.py tone 0..5|gate 0..2|ring|bell|kit|colour`, `drummer1_rhythm_check.py`, `drummer1_recording_check.py`)
-- whole module: `bash tools/circuits/module.sh < tools/circuits/X.py` with engine_check, menu_check, kit_check, balance_check, knob_check, echo_check, sync_check, decay_check, reverb_in_module
+- whole module: `bash tools/circuits/module.sh < tools/circuits/X.py` with engine_check, menu_check, kit_check, balance_check, knob_check, echo_check, preamp_check, sync_check, decay_check, reverb_in_module
 - `bash tools/circuits/fuzz.sh 20` (AddressSanitizer, UBSan)
 engine_check needs `/tmp/old.so` in the container: `git show 1d9dd17:src/dsp/krautdrums.c`, gcc `-O2 -shared -fPIC -ffast-math`.
 After any change to a machine: its check, then engine_check and menu_check.

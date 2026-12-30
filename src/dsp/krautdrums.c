@@ -249,7 +249,7 @@ static const struct { const char *key, *label, *opt[12]; int n; float def; } MAC
     {"drum_heads", "Drum Heads", {"1", "2", "3", "4", "1+2", "2+3", "3+4", "1+3", "2+4", "1+2+3", "2+3+4", "All"}, 12, 3.00f},
     {"drum_tone", "Drum Tone", {"Low", "Mid", "High"}, 3, 1.00f},
     {"plex_body", "EP Body", {"0"}, 0, 1.00f},
-    {"plex_preamp", "EP Preamp", {"Off", "On"}, 2, 0.00f},
+    {"", "", {"Off", "On"}, 2, 1.00f},                 /* was EP Preamp, now always on. Its place in the saved sets stays */
     {"comp_release", "Comp Rel", {"Auto", "Fast", "Medium", "Slow"}, 4, 0.00f},
     {"comp_mode", "Comp Mode", {"Both", "Limiter", "Comp"}, 3, 0.00f},
     {"phaser_speed", "Ph Speed", {"0"}, 0, 0.00f},
@@ -257,7 +257,7 @@ static const struct { const char *key, *label, *opt[12]; int n; float def; } MAC
     {"phaser_pair", "Ph Pair", {"Locked", "Free"}, 2, 0.00f},
     {"tape_speed", "Tape Spd", {"38 cm/s", "76 cm/s"}, 2, 0.00f},
 };
-static int machine_opt(const char *key) { for (int i = 0; i < NUM_MACHINE_OPTS; i++) if (strcmp(key, MACHINE_OPTS[i].key) == 0) return i; return -1; }
+static int machine_opt(const char *key) { if (key[0]) for (int i = 0; i < NUM_MACHINE_OPTS; i++) if (strcmp(key, MACHINE_OPTS[i].key) == 0) return i; return -1; }
 static float machine_opt_hold(int i, float v) { int n = MACHINE_OPTS[i].n; return n ? (float)(int)clampf(v + 0.5f, 0.0f, (float)n - 0.5f) : clampf(v, 0.0f, 1.0f); }
 static float phaser_speed_hz(float v) { return v < 0.005f ? 0.0f : 0.05f * powf(92.0f, v); }        /* 0 = the Phaser knob sets it; else 0.05 to 4.6 Hz, the pedal's range */
 
@@ -268,6 +268,7 @@ typedef struct {
     int   type;                           /* the machine that is threaded, -1 = none (asleep: Delay Mix at 0) */
     int   land;                           /* 1: the next time lands at once (new machine, loaded set) */
     float gain;                           /* fades the wet signal out before a change of machine */
+    float side;                           /* left minus right, after the Echoplex's loss of highs */
 } echo_t;
 
 /* The three reverbs share one memory; only one runs, none at Reverb Mix 0. Mono in, stereo out. */
@@ -363,7 +364,7 @@ typedef struct {
     float         mopt[NUM_MACHINE_OPTS];         /* controls of the machines (Echo and Studio pages) */
 
     /* === current page (for knob overlay routing) === */
-    int           current_page;          /* 0=KrautDrums, 1=FX, 2=Attitude, 3=General */
+    int           current_page;          /* into KNOB_MAP_PAGE */
 
     /* === Smoothed knob params (10 ms time constant @ block rate) ===
      * Each smoothed value tracks its target via a one-pole filter applied
@@ -470,16 +471,20 @@ static void echo_process(echo_t *e, const float *o, int type, float seconds, int
     if (mix < 0.0005f && e->gain <= 0.0f) { e->type = -1; return; }                /* asleep: nothing from before can be heard after init */
     if (e->type != type && e->gain <= 0.0f) {
         if (type == 0) kd_ep3_init(&e->m.ep3, e->ring, ECHO_RING, SAMPLE_RATE); else if (type == 1) kd_echorec_init(&e->m.echorec, e->ring, ECHO_RING, SAMPLE_RATE); else kd_re201_init(&e->m.re201, e->ring, ECHO_RING, SAMPLE_RATE);
-        e->type = type; e->land = 1;
+        e->type = type; e->land = 1; e->side = 0.0f;
     }
     float g0 = e->gain, g1 = e->type == type && mix >= 0.0005f ? 1.0f : 0.0f; e->gain = g1;
-    int snap = synced || e->land, glide = o[MO_MOTOR] < 0.5f, preamp = e->type == 0 && o[MO_PLEX_PREAMP] > 0.5f; e->land = 0;
+    int snap = synced || e->land, glide = o[MO_MOTOR] < 0.5f, preamp = e->type == 0; e->land = 0;
     if (!glide) snap = 1;                                     /* Quick: a new time lands within 30 ms */
     for (int i = 0; i < n; i++) in[i] = 0.5f * (l[i] + r[i]);
     if (e->type == 0)      { kd_ep3_set(&e->m.ep3, seconds, feedback, o[MO_PLEX_BODY], preamp, 1, 1.0f, glide, snap); kd_ep3_process(&e->m.ep3, in, wet, dry, n); }
     else if (e->type == 1) { kd_echorec_set(&e->m.echorec, seconds, feedback, (int)o[MO_DRUM_HEADS], (int)o[MO_DRUM_TONE], 1.0f, glide, snap); kd_echorec_process(&e->m.echorec, in, wet, dry, n); }
     else                   { kd_re201_set(&e->m.re201, seconds, feedback, (int)o[MO_RE_HEADS], o[MO_RE_BASS], o[MO_RE_TREBLE], 0, 1.0f, 1.0f, glide, snap); kd_re201_process(&e->m.re201, in, wet, dry, n); }
-    if (preamp) for (int i = 0; i < n; i++) l[i] = r[i] = dry[i];           /* the Echoplex as a preamp: the dry sound goes through it too */
+    if (preamp)                                               /* the Echoplex's own input stage: the dry sound goes through it too, faded in and out with the machine */
+        for (int i = 0; i < n; i++) {
+            float g = g0 + (g1 - g0) * (float)i / (float)n; e->side += 0.384f * (0.5f * (l[i] - r[i]) - e->side);      /* the machine is mono. What differs left and right takes the same loss of highs (3.4 kHz) [choice] */
+            l[i] += g * (dry[i] + e->side - l[i]); r[i] += g * (dry[i] - e->side - r[i]);
+        }
     for (int i = 0; i < n; i++) { float w = wet[i] * mix * (g0 + (g1 - g0) * (float)i / (float)n); l[i] = l[i] * (1.0f - mix) + w; r[i] = r[i] * (1.0f - mix) + w; }
 }
 
@@ -507,86 +512,78 @@ static void reverb_process(reverb_t *v, int type, float decay, float tone, float
 
 typedef struct { const char *key; const char *label; } knob_def_t;
 
+/* in the order of the menu; set_param("_level") picks the page */
 static const knob_def_t KNOB_MAP_PAGE[7][8] = {
-    /* Page 0 — KrautDrums (voice levels) */
-    {
-        {"lvl_bass",    "Bass"},
-        {"lvl_conga",   "Conga"},
-        {"lvl_tom1",    "Tom 1"},
-        {"lvl_tom2",    "Tom 2"},
-        {"lvl_claves",  "Claves"},
-        {"lvl_snare",   "Snare"},
-        {"lvl_cowbell", "Cow Bell"},
-        {"lvl_cymbals", "Cymbals"},
+    {   /* Kraut */
+        {"lvl_bass",       "Bass"},
+        {"lvl_conga",      "Conga"},
+        {"lvl_tom1",       "Tom 1"},
+        {"lvl_tom2",       "Tom 2"},
+        {"lvl_claves",     "Claves"},
+        {"lvl_snare",      "Snare"},
+        {"lvl_cowbell",    "Cow Bell"},
+        {"lvl_cymbals",    "Cymbals"},
     },
-    /* Page 1 — FX */
-    {
-        {"delay_mix",    "Delay Mix"},
-        {"delay_time",   "Delay Time"},
-        {"delay_fb",     "Delay Fdbk"},
-        {"reverb_mix",   "Reverb Mix"},
-        {"reverb_decay", "Reverb Dcy"},
-        {"reverb_tone",  "Reverb Tone"},
-        {"bus_comp",     "Bus Comp"},
-        {"all_decay",    "All Decay"},
+    {   /* Rhythms */
+        {"rhythm_1",       "Rhythm 1"},
+        {"rhythm_2",       "Rhythm 2"},
+        {"rhythm_3",       "Rhythm 3"},
+        {"rhythm_4",       "Rhythm 4"},
+        {"rhythm_5",       "Rhythm 5"},
+        {"rhythm_6",       "Rhythm 6"},
+        {"rhythm_7",       "Rhythm 7"},
+        {"rhythm_8",       "Rhythm 8"},
     },
-    /* Page 2 — Attitude (V72/V76 preamp + Studer tape + EQ + filter + phaser) */
-    {
-        {"preamp_drive", "Drive"},
-        {"tape_amount",  "Tape"},
-        {"hpf_freq",     "HPF"},
-        {"eq_body",      "Body"},
-        {"eq_air",       "Air"},
-        {"filter_cutoff","Cutoff"},
-        {"filter_reso",  "Reso"},
-        {"phaser_amount","Phaser"},
+    {   /* FX */
+        {"delay_mix",      "Delay Mix"},
+        {"delay_time",     "Delay Time"},
+        {"delay_fb",       "Delay Fdbk"},
+        {"delay_type",     "Delay Type"},
+        {"reverb_mix",     "Reverb Mix"},
+        {"reverb_decay",   "Reverb Dcy"},
+        {"reverb_tone",    "Reverb Tone"},
+        {"reverb_type",    "Reverb Mode"},
     },
-    /* Page 3 — General. delay_type and reverb_type moved to the FX menu as
-     * menu-only params, freeing knobs 5 and 6. master_vol and density shift
-     * up to fill those slots; knobs 7 and 8 are unused on this page.          */
-    {
-        {"tempo",        "Tempo"},
-        {"tempo_mode",   "Tempo Mode"},
-        {"drift",        "Drift"},
-        {"limiter",      "Limiter"},
-        {"master_vol",   "M.Volume"},
-        {"density",      "Density"},
-        {"",             ""},        /* unused */
-        {"",             ""},        /* unused */
+    {   /* Attitude */
+        {"preamp_drive",   "Drive"},
+        {"hpf_freq",       "HPF"},
+        {"eq_body",        "Body"},
+        {"eq_air",         "Air"},
+        {"filter_cutoff",  "Cutoff"},
+        {"filter_reso",    "Reso"},
+        {"phaser_amount",  "Phaser"},
+        {"all_decay",      "All Decay"},
     },
-    /* Page 4 — Rhythms. 8 enum knobs, each independently selects a rhythm
-     * pattern (or Off). Active mask is OR'd from non-Off slots. Right pads
-     * (notes 52-67) also manipulate these slots — pad press toggles a
-     * rhythm into the first free slot (or clears it if already present).     */
-    {
-        {"rhythm_1", "Rhythm 1"},
-        {"rhythm_2", "Rhythm 2"},
-        {"rhythm_3", "Rhythm 3"},
-        {"rhythm_4", "Rhythm 4"},
-        {"rhythm_5", "Rhythm 5"},
-        {"rhythm_6", "Rhythm 6"},
-        {"rhythm_7", "Rhythm 7"},
-        {"rhythm_8", "Rhythm 8"},
+    {   /* Echo */
+        {"echo_motor",     "Motor"},
+        {"space_heads",    "RE Heads"},
+        {"space_bass",     "RE Bass"},
+        {"space_treble",   "RE Treble"},
+        {"drum_heads",     "Drum Heads"},
+        {"drum_tone",      "Drum Tone"},
+        {"plex_body",      "EP Body"},
+        {"delay_sync",     "Delay Sync"},
     },
-    {   /* Page 5: Echo */
-        {"echo_motor", "Motor"},
-        {"space_heads", "RE Heads"},
-        {"space_bass", "RE Bass"},
-        {"space_treble", "RE Treble"},
-        {"drum_heads", "Drum Heads"},
-        {"drum_tone", "Drum Tone"},
-        {"plex_body", "EP Body"},
-        {"plex_preamp", "EP Preamp"},
+    {   /* Studio */
+        {"comp_release",   "Comp Rel"},
+        {"comp_mode",      "Comp Mode"},
+        {"phaser_speed",   "Ph Speed"},
+        {"phaser_type",    "Ph Type"},
+        {"phaser_pair",    "Ph Pair"},
+        {"tape_speed",     "Tape Spd"},
+        {"bus_comp",       "Bus Comp"},
+        {"tape_amount",    "Tape"},
     },
-    {   /* Page 6: Studio */
-        {"comp_release", "Comp Rel"},
-        {"comp_mode", "Comp Mode"},
-        {"phaser_speed", "Ph Speed"},
-        {"phaser_type", "Ph Type"},
-        {"phaser_pair", "Ph Pair"},
-        {"tape_speed", "Tape Spd"},
+    {   /* General */
+        {"tempo",          "Tempo"},
+        {"tempo_mode",     "Tempo Mode"},
+        {"drift",          "Drift"},
+        {"limiter",        "Limiter"},
+        {"master_vol",     "M.Volume"},
+        {"density",        "Density"},
     },
 };
+static const char *const PAGE_NAMES[7] = {"Kraut", "Rhythms", "FX", "Attitude", "Echo", "Studio", "General"};
 
 /* ──────────────────────────────────────────────────────────────────────────────
  * Lifecycle
@@ -858,13 +855,7 @@ static void set_param(void *instance, const char *key, const char *val) {
 
     /* Page navigation: Schwung sends set_param("_level", "<PageName>") */
     if (strcmp(key, "_level") == 0) {
-        if      (strcmp(val, "Kraut") == 0)      inst->current_page = 0;
-        else if (strcmp(val, "FX") == 0)         inst->current_page = 1;
-        else if (strcmp(val, "Attitude") == 0)   inst->current_page = 2;
-        else if (strcmp(val, "General") == 0)    inst->current_page = 3;
-        else if (strcmp(val, "Rhythms") == 0)    inst->current_page = 4;
-        else if (strcmp(val, "Echo") == 0)       inst->current_page = 5;
-        else if (strcmp(val, "Studio") == 0)     inst->current_page = 6;
+        for (int i = 0; i < 7; i++) if (strcmp(val, PAGE_NAMES[i]) == 0) inst->current_page = i;
         return;
     }
 
@@ -990,7 +981,7 @@ static void set_param(void *instance, const char *key, const char *val) {
             inst->echo.land = 1;
             /* the machines' controls follow the 42 fields; what an older set lacks takes its default */
             const char *at = val; char *end; int f = 0; for (; f < 42; f++) { strtof(at, &end); if (end == at) break; at = end; }
-            for (int i = 0; i < NUM_MACHINE_OPTS; i++) { float v = f == 42 ? strtof(at, &end) : 0.0f; int has = f == 42 && end != at; inst->mopt[i] = machine_opt_hold(i, has ? v : MACHINE_OPTS[i].def); if (has) at = end; }
+            for (int i = 0; i < NUM_MACHINE_OPTS; i++) { float v = f == 42 ? strtof(at, &end) : 0.0f; int has = f == 42 && end != at; inst->mopt[i] = machine_opt_hold(i, has && MACHINE_OPTS[i].key[0] ? v : MACHINE_OPTS[i].def); if (has) at = end; }
             if (!inst->played) { inst->engine_on = inst->engine; settle_knobs(inst); }
         }
         return;
@@ -1044,7 +1035,6 @@ static const char CHAIN_PARAMS_JSON[] =
   "{\"key\":\"drum_heads\",\"name\":\"Drum Heads\",\"type\":\"enum\",\"options\":[\"1\",\"2\",\"3\",\"4\",\"1+2\",\"2+3\",\"3+4\",\"1+3\",\"2+4\",\"1+2+3\",\"2+3+4\",\"All\"]},"
   "{\"key\":\"drum_tone\",\"name\":\"Drum Tone\",\"type\":\"enum\",\"options\":[\"Low\",\"Mid\",\"High\"]},"
   "{\"key\":\"plex_body\",\"name\":\"EP Body\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
-  "{\"key\":\"plex_preamp\",\"name\":\"EP Preamp\",\"type\":\"enum\",\"options\":[\"Off\",\"On\"]},"
   "{\"key\":\"comp_release\",\"name\":\"Comp Rel\",\"type\":\"enum\",\"options\":[\"Auto\",\"Fast\",\"Medium\",\"Slow\"]},"
   "{\"key\":\"comp_mode\",\"name\":\"Comp Mode\",\"type\":\"enum\",\"options\":[\"Both\",\"Limiter\",\"Comp\"]},"
   "{\"key\":\"phaser_speed\",\"name\":\"Ph Speed\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
@@ -1074,12 +1064,12 @@ static const char UI_HIERARCHY_JSON[] =
       "\"knobs\":[\"lvl_bass\",\"lvl_conga\",\"lvl_tom1\",\"lvl_tom2\",\"lvl_claves\",\"lvl_snare\",\"lvl_cowbell\",\"lvl_cymbals\"],"
       "\"params\":["
         "{\"level\":\"Kraut\",\"label\":\"Kraut\"},"
+        "{\"level\":\"Rhythms\",\"label\":\"Rhythms\"},"
         "{\"level\":\"FX\",\"label\":\"FX\"},"
         "{\"level\":\"Attitude\",\"label\":\"Attitude\"},"
-        "{\"level\":\"General\",\"label\":\"General\"},"
-        "{\"level\":\"Rhythms\",\"label\":\"Rhythms\"},"
         "{\"level\":\"Echo\",\"label\":\"Echo\"},"
-        "{\"level\":\"Studio\",\"label\":\"Studio\"}"
+        "{\"level\":\"Studio\",\"label\":\"Studio\"},"
+        "{\"level\":\"General\",\"label\":\"General\"}"
       "]"
     "},"
     "\"Kraut\":{"
@@ -1096,35 +1086,74 @@ static const char UI_HIERARCHY_JSON[] =
         "{\"key\":\"lvl_cymbals\",\"label\":\"Cymbals\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01}"
       "]"
     "},"
+    "\"Rhythms\":{"
+      "\"label\":\"Rhythms\","
+      "\"knobs\":[\"rhythm_1\",\"rhythm_2\",\"rhythm_3\",\"rhythm_4\",\"rhythm_5\",\"rhythm_6\",\"rhythm_7\",\"rhythm_8\"],"
+      "\"params\":["
+        "{\"key\":\"rhythm_1\",\"label\":\"Rhythm 1\",\"type\":\"enum\",\"options\":[\"Off\",\"Waltz\",\"Tango\",\"Polka\",\"Paso Doble\",\"Swing\",\"Slow\",\"Beguine\",\"Cha-Cha\",\"Rumba\",\"Samba\",\"Mambo\",\"Bossa-Nova\",\"Rock\",\"Slow Rock\",\"Shake\",\"R & Blues\"]},"
+        "{\"key\":\"rhythm_2\",\"label\":\"Rhythm 2\",\"type\":\"enum\",\"options\":[\"Off\",\"Waltz\",\"Tango\",\"Polka\",\"Paso Doble\",\"Swing\",\"Slow\",\"Beguine\",\"Cha-Cha\",\"Rumba\",\"Samba\",\"Mambo\",\"Bossa-Nova\",\"Rock\",\"Slow Rock\",\"Shake\",\"R & Blues\"]},"
+        "{\"key\":\"rhythm_3\",\"label\":\"Rhythm 3\",\"type\":\"enum\",\"options\":[\"Off\",\"Waltz\",\"Tango\",\"Polka\",\"Paso Doble\",\"Swing\",\"Slow\",\"Beguine\",\"Cha-Cha\",\"Rumba\",\"Samba\",\"Mambo\",\"Bossa-Nova\",\"Rock\",\"Slow Rock\",\"Shake\",\"R & Blues\"]},"
+        "{\"key\":\"rhythm_4\",\"label\":\"Rhythm 4\",\"type\":\"enum\",\"options\":[\"Off\",\"Waltz\",\"Tango\",\"Polka\",\"Paso Doble\",\"Swing\",\"Slow\",\"Beguine\",\"Cha-Cha\",\"Rumba\",\"Samba\",\"Mambo\",\"Bossa-Nova\",\"Rock\",\"Slow Rock\",\"Shake\",\"R & Blues\"]},"
+        "{\"key\":\"rhythm_5\",\"label\":\"Rhythm 5\",\"type\":\"enum\",\"options\":[\"Off\",\"Waltz\",\"Tango\",\"Polka\",\"Paso Doble\",\"Swing\",\"Slow\",\"Beguine\",\"Cha-Cha\",\"Rumba\",\"Samba\",\"Mambo\",\"Bossa-Nova\",\"Rock\",\"Slow Rock\",\"Shake\",\"R & Blues\"]},"
+        "{\"key\":\"rhythm_6\",\"label\":\"Rhythm 6\",\"type\":\"enum\",\"options\":[\"Off\",\"Waltz\",\"Tango\",\"Polka\",\"Paso Doble\",\"Swing\",\"Slow\",\"Beguine\",\"Cha-Cha\",\"Rumba\",\"Samba\",\"Mambo\",\"Bossa-Nova\",\"Rock\",\"Slow Rock\",\"Shake\",\"R & Blues\"]},"
+        "{\"key\":\"rhythm_7\",\"label\":\"Rhythm 7\",\"type\":\"enum\",\"options\":[\"Off\",\"Waltz\",\"Tango\",\"Polka\",\"Paso Doble\",\"Swing\",\"Slow\",\"Beguine\",\"Cha-Cha\",\"Rumba\",\"Samba\",\"Mambo\",\"Bossa-Nova\",\"Rock\",\"Slow Rock\",\"Shake\",\"R & Blues\"]},"
+        "{\"key\":\"rhythm_8\",\"label\":\"Rhythm 8\",\"type\":\"enum\",\"options\":[\"Off\",\"Waltz\",\"Tango\",\"Polka\",\"Paso Doble\",\"Swing\",\"Slow\",\"Beguine\",\"Cha-Cha\",\"Rumba\",\"Samba\",\"Mambo\",\"Bossa-Nova\",\"Rock\",\"Slow Rock\",\"Shake\",\"R & Blues\"]}"
+      "]"
+    "},"
     "\"FX\":{"
       "\"label\":\"FX\","
-      "\"knobs\":[\"delay_mix\",\"delay_time\",\"delay_fb\",\"reverb_mix\",\"reverb_decay\",\"reverb_tone\",\"bus_comp\",\"all_decay\"],"
+      "\"knobs\":[\"delay_mix\",\"delay_time\",\"delay_fb\",\"delay_type\",\"reverb_mix\",\"reverb_decay\",\"reverb_tone\",\"reverb_type\"],"
       "\"params\":["
         "{\"key\":\"delay_mix\",\"label\":\"Delay Mix\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
         "{\"key\":\"delay_time\",\"label\":\"Delay Time\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
         "{\"key\":\"delay_fb\",\"label\":\"Delay Fdbk\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
+        "{\"key\":\"delay_type\",\"label\":\"Delay Type\",\"type\":\"enum\",\"options\":[\"Tape\",\"Magnetic\",\"Space\"]},"
         "{\"key\":\"reverb_mix\",\"label\":\"Reverb Mix\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
         "{\"key\":\"reverb_decay\",\"label\":\"Reverb Dcy\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
         "{\"key\":\"reverb_tone\",\"label\":\"Reverb Tone\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
-        "{\"key\":\"bus_comp\",\"label\":\"Bus Comp\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
-        "{\"key\":\"all_decay\",\"label\":\"All Decay\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
-        "{\"key\":\"delay_sync\",\"label\":\"Delay Sync\",\"type\":\"enum\",\"options\":[\"Free\",\"Synced\"]},"
-        "{\"key\":\"delay_type\",\"label\":\"Delay Type\",\"type\":\"enum\",\"options\":[\"Tape\",\"Magnetic\",\"Space\"]},"
         "{\"key\":\"reverb_type\",\"label\":\"Reverb Mode\",\"type\":\"enum\",\"options\":[\"Plate\",\"Spring\",\"Chamber\"]}"
       "]"
     "},"
     "\"Attitude\":{"
       "\"label\":\"Attitude\","
-      "\"knobs\":[\"preamp_drive\",\"tape_amount\",\"hpf_freq\",\"eq_body\",\"eq_air\",\"filter_cutoff\",\"filter_reso\",\"phaser_amount\"],"
+      "\"knobs\":[\"preamp_drive\",\"hpf_freq\",\"eq_body\",\"eq_air\",\"filter_cutoff\",\"filter_reso\",\"phaser_amount\",\"all_decay\"],"
       "\"params\":["
         "{\"key\":\"preamp_drive\",\"label\":\"Drive\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
-        "{\"key\":\"tape_amount\",\"label\":\"Tape\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
         "{\"key\":\"hpf_freq\",\"label\":\"HPF\",\"type\":\"float\",\"min\":30,\"max\":500,\"step\":1},"
         "{\"key\":\"eq_body\",\"label\":\"Body\",\"type\":\"float\",\"min\":-6,\"max\":6,\"step\":0.1},"
         "{\"key\":\"eq_air\",\"label\":\"Air\",\"type\":\"float\",\"min\":-6,\"max\":6,\"step\":0.1},"
         "{\"key\":\"filter_cutoff\",\"label\":\"Cutoff\",\"type\":\"float\",\"min\":100,\"max\":15000,\"step\":50},"
         "{\"key\":\"filter_reso\",\"label\":\"Reso\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
-        "{\"key\":\"phaser_amount\",\"label\":\"Phaser\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01}"
+        "{\"key\":\"phaser_amount\",\"label\":\"Phaser\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
+        "{\"key\":\"all_decay\",\"label\":\"All Decay\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01}"
+      "]"
+    "},"
+    "\"Echo\":{"
+      "\"label\":\"Echo\","
+      "\"knobs\":[\"echo_motor\",\"space_heads\",\"space_bass\",\"space_treble\",\"drum_heads\",\"drum_tone\",\"plex_body\",\"delay_sync\"],"
+      "\"params\":["
+        "{\"key\":\"echo_motor\",\"label\":\"Motor\",\"type\":\"enum\",\"options\":[\"Real\",\"Quick\"]},"
+        "{\"key\":\"space_heads\",\"label\":\"RE Heads\",\"type\":\"enum\",\"options\":[\"1+2+3\",\"3\",\"2\",\"1\",\"2+3\",\"1+2\",\"1+3\"]},"
+        "{\"key\":\"space_bass\",\"label\":\"RE Bass\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
+        "{\"key\":\"space_treble\",\"label\":\"RE Treble\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
+        "{\"key\":\"drum_heads\",\"label\":\"Drum Heads\",\"type\":\"enum\",\"options\":[\"1\",\"2\",\"3\",\"4\",\"1+2\",\"2+3\",\"3+4\",\"1+3\",\"2+4\",\"1+2+3\",\"2+3+4\",\"All\"]},"
+        "{\"key\":\"drum_tone\",\"label\":\"Drum Tone\",\"type\":\"enum\",\"options\":[\"Low\",\"Mid\",\"High\"]},"
+        "{\"key\":\"plex_body\",\"label\":\"EP Body\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
+        "{\"key\":\"delay_sync\",\"label\":\"Delay Sync\",\"type\":\"enum\",\"options\":[\"Free\",\"Synced\"]}"
+      "]"
+    "},"
+    "\"Studio\":{"
+      "\"label\":\"Studio\","
+      "\"knobs\":[\"comp_release\",\"comp_mode\",\"phaser_speed\",\"phaser_type\",\"phaser_pair\",\"tape_speed\",\"bus_comp\",\"tape_amount\"],"
+      "\"params\":["
+        "{\"key\":\"comp_release\",\"label\":\"Comp Rel\",\"type\":\"enum\",\"options\":[\"Auto\",\"Fast\",\"Medium\",\"Slow\"]},"
+        "{\"key\":\"comp_mode\",\"label\":\"Comp Mode\",\"type\":\"enum\",\"options\":[\"Both\",\"Limiter\",\"Comp\"]},"
+        "{\"key\":\"phaser_speed\",\"label\":\"Ph Speed\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
+        "{\"key\":\"phaser_type\",\"label\":\"Ph Type\",\"type\":\"enum\",\"options\":[\"Script\",\"Block\"]},"
+        "{\"key\":\"phaser_pair\",\"label\":\"Ph Pair\",\"type\":\"enum\",\"options\":[\"Locked\",\"Free\"]},"
+        "{\"key\":\"tape_speed\",\"label\":\"Tape Spd\",\"type\":\"enum\",\"options\":[\"38 cm/s\",\"76 cm/s\"]},"
+        "{\"key\":\"bus_comp\",\"label\":\"Bus Comp\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
+        "{\"key\":\"tape_amount\",\"label\":\"Tape\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01}"
       "]"
     "},"
     "\"General\":{"
@@ -1138,22 +1167,6 @@ static const char UI_HIERARCHY_JSON[] =
         "{\"key\":\"master_vol\",\"label\":\"M.Volume\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
         "{\"key\":\"density\",\"label\":\"Density\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},"
         "{\"key\":\"engine\",\"label\":\"Engine\",\"type\":\"enum\",\"options\":[\"1969\",\"Old\"]}"
-      "]"
-    "},"
-    /* === Rhythms page — 8 enum knobs, each picks an active rhythm pattern */
-    "\"Echo\":{\"label\":\"Echo\",\"knobs\":[\"echo_motor\",\"space_heads\",\"space_bass\",\"space_treble\",\"drum_heads\",\"drum_tone\",\"plex_body\",\"plex_preamp\"],\"params\":[{\"key\":\"echo_motor\",\"label\":\"Motor\",\"type\":\"enum\",\"options\":[\"Real\",\"Quick\"]},{\"key\":\"space_heads\",\"label\":\"RE Heads\",\"type\":\"enum\",\"options\":[\"1+2+3\",\"3\",\"2\",\"1\",\"2+3\",\"1+2\",\"1+3\"]},{\"key\":\"space_bass\",\"label\":\"RE Bass\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},{\"key\":\"space_treble\",\"label\":\"RE Treble\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},{\"key\":\"drum_heads\",\"label\":\"Drum Heads\",\"type\":\"enum\",\"options\":[\"1\",\"2\",\"3\",\"4\",\"1+2\",\"2+3\",\"3+4\",\"1+3\",\"2+4\",\"1+2+3\",\"2+3+4\",\"All\"]},{\"key\":\"drum_tone\",\"label\":\"Drum Tone\",\"type\":\"enum\",\"options\":[\"Low\",\"Mid\",\"High\"]},{\"key\":\"plex_body\",\"label\":\"EP Body\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},{\"key\":\"plex_preamp\",\"label\":\"EP Preamp\",\"type\":\"enum\",\"options\":[\"Off\",\"On\"]}]},\"Studio\":{\"label\":\"Studio\",\"knobs\":[\"comp_release\",\"comp_mode\",\"phaser_speed\",\"phaser_type\",\"phaser_pair\",\"tape_speed\"],\"params\":[{\"key\":\"comp_release\",\"label\":\"Comp Rel\",\"type\":\"enum\",\"options\":[\"Auto\",\"Fast\",\"Medium\",\"Slow\"]},{\"key\":\"comp_mode\",\"label\":\"Comp Mode\",\"type\":\"enum\",\"options\":[\"Both\",\"Limiter\",\"Comp\"]},{\"key\":\"phaser_speed\",\"label\":\"Ph Speed\",\"type\":\"float\",\"min\":0,\"max\":1,\"step\":0.01},{\"key\":\"phaser_type\",\"label\":\"Ph Type\",\"type\":\"enum\",\"options\":[\"Script\",\"Block\"]},{\"key\":\"phaser_pair\",\"label\":\"Ph Pair\",\"type\":\"enum\",\"options\":[\"Locked\",\"Free\"]},{\"key\":\"tape_speed\",\"label\":\"Tape Spd\",\"type\":\"enum\",\"options\":[\"38 cm/s\",\"76 cm/s\"]}]},"
-    "\"Rhythms\":{"
-      "\"label\":\"Rhythms\","
-      "\"knobs\":[\"rhythm_1\",\"rhythm_2\",\"rhythm_3\",\"rhythm_4\",\"rhythm_5\",\"rhythm_6\",\"rhythm_7\",\"rhythm_8\"],"
-      "\"params\":["
-        "{\"key\":\"rhythm_1\",\"label\":\"Rhythm 1\",\"type\":\"enum\",\"options\":[\"Off\",\"Waltz\",\"Tango\",\"Polka\",\"Paso Doble\",\"Swing\",\"Slow\",\"Beguine\",\"Cha-Cha\",\"Rumba\",\"Samba\",\"Mambo\",\"Bossa-Nova\",\"Rock\",\"Slow Rock\",\"Shake\",\"R & Blues\"]},"
-        "{\"key\":\"rhythm_2\",\"label\":\"Rhythm 2\",\"type\":\"enum\",\"options\":[\"Off\",\"Waltz\",\"Tango\",\"Polka\",\"Paso Doble\",\"Swing\",\"Slow\",\"Beguine\",\"Cha-Cha\",\"Rumba\",\"Samba\",\"Mambo\",\"Bossa-Nova\",\"Rock\",\"Slow Rock\",\"Shake\",\"R & Blues\"]},"
-        "{\"key\":\"rhythm_3\",\"label\":\"Rhythm 3\",\"type\":\"enum\",\"options\":[\"Off\",\"Waltz\",\"Tango\",\"Polka\",\"Paso Doble\",\"Swing\",\"Slow\",\"Beguine\",\"Cha-Cha\",\"Rumba\",\"Samba\",\"Mambo\",\"Bossa-Nova\",\"Rock\",\"Slow Rock\",\"Shake\",\"R & Blues\"]},"
-        "{\"key\":\"rhythm_4\",\"label\":\"Rhythm 4\",\"type\":\"enum\",\"options\":[\"Off\",\"Waltz\",\"Tango\",\"Polka\",\"Paso Doble\",\"Swing\",\"Slow\",\"Beguine\",\"Cha-Cha\",\"Rumba\",\"Samba\",\"Mambo\",\"Bossa-Nova\",\"Rock\",\"Slow Rock\",\"Shake\",\"R & Blues\"]},"
-        "{\"key\":\"rhythm_5\",\"label\":\"Rhythm 5\",\"type\":\"enum\",\"options\":[\"Off\",\"Waltz\",\"Tango\",\"Polka\",\"Paso Doble\",\"Swing\",\"Slow\",\"Beguine\",\"Cha-Cha\",\"Rumba\",\"Samba\",\"Mambo\",\"Bossa-Nova\",\"Rock\",\"Slow Rock\",\"Shake\",\"R & Blues\"]},"
-        "{\"key\":\"rhythm_6\",\"label\":\"Rhythm 6\",\"type\":\"enum\",\"options\":[\"Off\",\"Waltz\",\"Tango\",\"Polka\",\"Paso Doble\",\"Swing\",\"Slow\",\"Beguine\",\"Cha-Cha\",\"Rumba\",\"Samba\",\"Mambo\",\"Bossa-Nova\",\"Rock\",\"Slow Rock\",\"Shake\",\"R & Blues\"]},"
-        "{\"key\":\"rhythm_7\",\"label\":\"Rhythm 7\",\"type\":\"enum\",\"options\":[\"Off\",\"Waltz\",\"Tango\",\"Polka\",\"Paso Doble\",\"Swing\",\"Slow\",\"Beguine\",\"Cha-Cha\",\"Rumba\",\"Samba\",\"Mambo\",\"Bossa-Nova\",\"Rock\",\"Slow Rock\",\"Shake\",\"R & Blues\"]},"
-        "{\"key\":\"rhythm_8\",\"label\":\"Rhythm 8\",\"type\":\"enum\",\"options\":[\"Off\",\"Waltz\",\"Tango\",\"Polka\",\"Paso Doble\",\"Swing\",\"Slow\",\"Beguine\",\"Cha-Cha\",\"Rumba\",\"Samba\",\"Mambo\",\"Bossa-Nova\",\"Rock\",\"Slow Rock\",\"Shake\",\"R & Blues\"]}"
       "]"
     "}"
   "}"
@@ -1227,6 +1240,8 @@ static int get_param(void *instance, const char *key, char *buf, int buf_len) {
                 return snprintf(buf, buf_len, "%s", DELAY_TYPE_OPTS[inst->delay_type]);
             if (strcmp(pkey, "reverb_type") == 0)
                 return snprintf(buf, buf_len, "%s", REVERB_TYPE_OPTS[inst->reverb_type]);
+            if (strcmp(pkey, "delay_sync") == 0)
+                return snprintf(buf, buf_len, "%s", DELAY_SYNC_OPTS[inst->delay_sync]);
             if (strcmp(pkey, "delay_time") == 0) {
                 if (inst->delay_sync) {
                     /* Synced mode: knob value is a tempo-division index */
@@ -1238,7 +1253,7 @@ static int get_param(void *instance, const char *key, char *buf, int buf_len) {
                 }
             }
             if (strcmp(pkey, "all_decay") == 0)
-                return snprintf(buf, buf_len, "%.2fx", 1.0f + inst->all_decay * 15.0f);
+                { float t = inst->engine ? 1.0f + inst->all_decay * 15.0f : all_decay_times(inst->all_decay); return snprintf(buf, buf_len, t < 9.95f ? "%.1fx" : "%.0fx", t); }     /* each engine has its own law */
             /* Attitude — natural units */
             if (strcmp(pkey, "hpf_freq") == 0)
                 return snprintf(buf, buf_len, "%.0f Hz", inst->hpf_freq);

@@ -16,6 +16,20 @@ for n, (kn, _) in pu.items():
     for i, k in enumerate(kn):
         nm, v = s.get("knob_%d_name" % (i + 1)), s.get("knob_%d_value" % (i + 1))
         if not nm or not v or k not in a or nm != a[k]["name"]: bad.append("overlay %s %s: %r %r" % (n, k, nm, v))
+# the layout asked for on 2026-12-30: pages in this order, these knobs
+WANT = [("Kraut", "lvl_bass lvl_conga lvl_tom1 lvl_tom2 lvl_claves lvl_snare lvl_cowbell lvl_cymbals"), ("Rhythms", " ".join("rhythm_%d" % i for i in range(1, 9))), ("FX", "delay_mix delay_time delay_fb delay_type reverb_mix reverb_decay reverb_tone reverb_type"),
+        ("Attitude", "preamp_drive hpf_freq eq_body eq_air filter_cutoff filter_reso phaser_amount all_decay"), ("Echo", "echo_motor space_heads space_bass space_treble drum_heads drum_tone plex_body delay_sync"),
+        ("Studio", "comp_release comp_mode phaser_speed phaser_type phaser_pair tape_speed bus_comp tape_amount"), ("General", "tempo tempo_mode drift limiter master_vol density")]
+for h, w in ((ui, "dsp.so"), (M["capabilities"]["ui_hierarchy"], "module.json")):
+    if [q["level"] for q in h["levels"]["root"]["params"]] != [n for n, _ in WANT] or any(h["levels"][n]["knobs"] != k.split() for n, k in WANT): bad.append("layout differs from the one asked for: " + w)
+if "plex_preamp" in a or s.get("plex_preamp") is not None: bad.append("EP Preamp is still a control")
+# a set saved with the preamp off opens with it on, and nothing after it moves
+f = Kd(comp_release="Slow", tape_speed="76 cm/s").get("state").split(); f[42 + 7] = "0"; t = Kd(); t.set("state", " ".join(f))
+if t.get("state").split()[42 + 7] != "1" or t.get("comp_release") != "Slow" or t.get("tape_speed") != "76 cm/s": bad.append("old set: EP Preamp or what follows it")
+for e, w in (("1969", ["1.0x", "10x", "100x"]), ("Old", ["1.0x", "8.5x", "16x"])):
+    t = Kd(engine=e); t.set("_level", "Attitude"); g = []
+    for v in (0, .5, 1): t.set("all_decay", v); g.append(t.get("knob_8_value"))
+    if g != w: bad.append("All Decay popup on %s: %s" % (e, g))
 rnd = random.Random(5)
 for _ in range(20):
     t = Kd(); want = {}

@@ -114,82 +114,86 @@ The 16 rhythms are the machine's own, read from its diode matrix.
 
 Turn the jog wheel to choose a page. Knob popups are prefixed with **KD**.
 
-### Kraut
+Seven pages: Kraut, Rhythms, FX, Attitude, Echo, Studio, General.
+
+### 1. Kraut
 
 Eight level knobs, 0 to 1: Bass, Conga, Tom 1, Tom 2, Claves, Snare, Cow Bell, Cymbals. They work like the machine's level pots.
 
-### FX
+### 2. Rhythms
+
+Eight slots. Each holds Off or one of the 16 rhythms.
+
+### 3. FX
 
 | Knob | Param | What it does |
 |---|---|---|
 | 1 | Delay Mix | dry to echo crossfade |
-| 2 | Delay Time | 10 ms to 1 s, or 1/64 to 1/1 when synced |
+| 2 | Delay Time | 10 ms to 1 s, or 1/64 to 1/1 when synced (Delay Sync, on the Echo page) |
 | 3 | Delay Fdbk | the feedback control of the chosen machine. The top runs away |
-| 4 | Reverb Mix | dry to reverb crossfade |
-| 5 | Reverb Dcy | Plate: damping plate. Spring: decay remote. Chamber: absorbent in the room |
-| 6 | Reverb Tone | Plate: bass cut. Spring: capacitors the manual allows to change. Chamber: send high-pass |
-| 7 | Bus Comp | 0 is bypass. Middle is the manual's setting for popular music |
-| 8 | All Decay | 0 is the length of a real machine: short. 1 is 100 times longer |
+| 4 | Delay Type | Tape (Echoplex), Magnetic (Echorec), Space (RE-201) |
+| 5 | Reverb Mix | dry to reverb crossfade |
+| 6 | Reverb Dcy | Plate: damping plate. Spring: decay remote. Chamber: absorbent in the room |
+| 7 | Reverb Tone | Plate: bass cut. Spring: capacitors the manual allows to change. Chamber: send high-pass |
+| 8 | Reverb Mode | Plate (EMT 140), Spring (BX 20), Chamber |
 
-Menu only: **Delay Sync** (Free, Synced), **Delay Type** (Tape, Magnetic, Space), **Reverb Mode** (Plate, Spring, Chamber).
+With Delay Type on Tape, the dry sound goes through the Echoplex's input stage as soon as Delay Mix leaves 0. It is darker: 10 dB less at 10 kHz.
 
-### Attitude
+### 4. Attitude
 
 The chain before the effects. It is mono up to the phaser.
 
 | Knob | Param | What it does |
 |---|---|---|
 | 1 | Drive | level into the V72, 0 to +30 dB. Loudness is held |
-| 2 | Tape | record level on the A80, 0 to +24 dB. Loudness is held |
-| 3 | HPF | 30 to 500 Hz |
-| 4 | Body | low shelf at 80 Hz, -6 to +6 dB |
-| 5 | Air | high shelf at 6 kHz, -6 to +6 dB |
-| 6 | Cutoff | Synthi filter, 100 to 15000 |
-| 7 | Reso | filter resonance. 0.20 is the machine's minimum setting |
-| 8 | Phaser | two Phase 90: mix and speed (0.05 to 0.6 Hz) |
+| 2 | HPF | 30 to 500 Hz |
+| 3 | Body | low shelf at 80 Hz, -6 to +6 dB |
+| 4 | Air | high shelf at 6 kHz, -6 to +6 dB |
+| 5 | Cutoff | Synthi filter, 100 to 15000 |
+| 6 | Reso | filter resonance. 0.20 is the machine's minimum setting |
+| 7 | Phaser | two Phase 90: mix and speed (0.05 to 0.6 Hz) |
+| 8 | All Decay | 0 is the length of a real machine: short. 1 is 100 times longer |
 
 HPF, Body and Air are plain EQ, not a model of a machine.
 
-### General
-
-| Param | Range | Default |
-|---|---|---|
-| Tempo | 60 to 200 | 120 |
-| Tempo Mode | Free, Sync (MIDI clock) | Sync |
-| Drift | 0 to 1: capacitors move a little on every hit | 0.15 |
-| Limiter | Off, On (soft clip at the output) | On |
-| M.Volume | 0 to 1 | 0.85 |
-| Density | 0 to 1: chance that a rhythm hit plays | 1 |
-| Engine (menu only) | 1969, Old | 1969 |
-
-### Rhythms
-
-Eight slots. Each holds Off or one of the 16 rhythms.
-
-### Echo
+### 5. Echo
 
 Controls that the echo machines have.
 
-| Param | Values | Machine |
-|---|---|---|
-| Motor | Real (time glides), Quick (lands fast) | all three |
-| RE Heads | 1+2+3, 3, 2, 1, 2+3, 1+2, 1+3 | RE-201 |
-| RE Bass, RE Treble | 0 to 1 | RE-201 tone, on the echo only |
-| Drum Heads | 12 positions, from 1 to All | Echorec |
-| Drum Tone | Low, Mid, High | Echorec |
-| EP Body | 0 to 1 | EP-3 record trimmer |
-| EP Preamp | Off, On | EP-3 input stage on the dry sound too |
+| Knob | Param | Values | Machine |
+|---|---|---|---|
+| 1 | Motor | Real (time glides), Quick (lands fast) | all three |
+| 2 | RE Heads | 1+2+3, 3, 2, 1, 2+3, 1+2, 1+3 | RE-201 |
+| 3, 4 | RE Bass, RE Treble | 0 to 1 | RE-201 tone, on the echo only |
+| 5 | Drum Heads | 12 positions, from 1 to All | Echorec |
+| 6 | Drum Tone | Low, Mid, High | Echorec |
+| 7 | EP Body | 0 to 1 | EP-3 record trimmer |
+| 8 | Delay Sync | Free, Synced | Delay Time follows the tempo |
 
-### Studio
+### 6. Studio
 
-| Param | Values | Machine |
-|---|---|---|
-| Comp Rel | Auto, Fast, Medium, Slow | EMT 156 |
-| Comp Mode | Both, Limiter, Comp | EMT 156 |
-| Ph Speed | Knob (at 0), or a fixed speed up to 4.6 Hz | Phase 90 |
-| Ph Type | Script, Block | Phase 90 version |
-| Ph Pair | Locked (one sweep, a quarter cycle apart), Free (two speeds) | the two Phase 90 |
-| Tape Spd | 38 cm/s, 76 cm/s | A80 |
+| Knob | Param | Values | Machine |
+|---|---|---|---|
+| 1 | Comp Rel | Auto, Fast, Medium, Slow | EMT 156 |
+| 2 | Comp Mode | Both, Limiter, Comp | EMT 156 |
+| 3 | Ph Speed | Knob (at 0), or a fixed speed up to 4.6 Hz | Phase 90 |
+| 4 | Ph Type | Script, Block | Phase 90 version |
+| 5 | Ph Pair | Locked (one sweep, a quarter cycle apart), Free (two speeds) | the two Phase 90 |
+| 6 | Tape Spd | 38 cm/s, 76 cm/s | A80 |
+| 7 | Bus Comp | 0 is bypass. Middle is the manual's setting for popular music | EMT 156 |
+| 8 | Tape | record level, 0 to +24 dB. Loudness is held | A80 |
+
+### 7. General
+
+| Knob | Param | Range | Default |
+|---|---|---|---|
+| 1 | Tempo | 60 to 200 | 120 |
+| 2 | Tempo Mode | Free, Sync (MIDI clock) | Sync |
+| 3 | Drift | 0 to 1: capacitors move a little on every hit | 0.15 |
+| 4 | Limiter | Off, On (soft clip at the output) | On |
+| 5 | M.Volume | 0 to 1 | 0.85 |
+| 6 | Density | 0 to 1: chance that a rhythm hit plays | 1 |
+| menu | Engine | 1969, Old | 1969 |
 
 ---
 

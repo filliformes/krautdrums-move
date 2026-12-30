@@ -68,11 +68,17 @@ The phaser pair is ours: the machine is mono. HPF (Butterworth), Body (low shelf
 
 ## 5. Knobs and machine controls
 
+Page order (asked for by the author): Kraut, Rhythms, FX, Attitude, Echo, Studio, General. Rows below are in knob order.
+
 ### Kraut page
 
 The eight knobs are the machine's 50k level pots, with the loading of one pot by the others (schematic). Bass drives Bass 1 and 2, Conga both congas, Tom 2 drives Tom 2 and Tom 3, Claves both claves, Snare both snares, Cow Bell both bells, Cymbals all three cymbals. Tom 1 is alone.
 
 With the knobs at their defaults, the kit has the balance of a recorded machine with all its pots at full (`drummer1-recordings.md`). Claves and Cow Bell are quiet there, so their knobs reach 13 and 11 dB higher at the top (ours).
+
+### Rhythms page
+
+Eight slots, see section 7.
 
 ### FX page
 
@@ -81,11 +87,11 @@ With the knobs at their defaults, the kit has the balance of a recorded machine 
 | Delay Mix | 0 to 1 | echo volume, as a crossfade (ours) |
 | Delay Time | 10 ms to 1 s; synced 1/64 to 1/1, at most 4.09 s | EP-3 slider, Echorec motor, RE-201 Repeat Rate |
 | Delay Fdbk | 0 to 1 | EP-3 Echo Sustain, Echorec Length of Swell, RE-201 Intensity |
+| Delay Type | Tape, Magnetic, Space | EP-3, Echorec, RE-201 |
 | Reverb Mix | 0 to 1 | return level, as a crossfade (ours) |
 | Reverb Dcy | 0 to 1 | EMT 140 damping plate; BX 20 decay remote; chamber absorbent |
 | Reverb Tone | 0 to 1 | EMT 140 bass cut switch; BX 20 capacitors C31 and C5; chamber send high-pass 60 to 600 Hz |
-| Bus Comp | 0 to 1 | EMT 156 gain, ratio, rotation point and threshold together; 0 is bypass |
-| All Decay | 0 to 1 | trim pots of the drums (section 8) |
+| Reverb Mode | Plate, Spring, Chamber | EMT 140, BX 20, chamber |
 
 - EP-3 sustain law: 0.39 x knob up to 0.9, then a steeper line to 1.0 (ours).
 - Echorec: at 0 one single echo; above, repeat mode.
@@ -97,12 +103,39 @@ With the knobs at their defaults, the kit has the balance of a recorded machine 
 | Knob | Range | Machine control |
 |---|---|---|
 | Drive | 0 to 1 | level into the V72, 0 to +30 dB, with make-up so loudness holds (ours) |
-| Tape | 0 to 1 | A80 record level, 0 to +24 dB, playback turned down as much |
 | HPF | 30 to 500 Hz | none |
 | Body, Air | -6 to +6 dB | none |
 | Cutoff | 100 to 15000 | Synthi frequency dial. Above 8000 it rises faster, to fully open (ours) |
 | Reso | 0 to 1 | Synthi Response. 0.20 is Response 0. Below, resonance keeps falling (ours). The top stops short of singing |
 | Phaser | 0 to 1 | dry/phased amount and speed 0.05 to 0.6 Hz (ours; the pedal has speed only) |
+| All Decay | 0 to 1 | trim pots of the drums (section 8) |
+
+### Echo page
+
+| Param | Values (default first where listed) | Machine control |
+|---|---|---|
+| Motor | Real, Quick | Real: the motor or slider glides. Quick: a new time lands within 30 ms (ours) |
+| RE Heads | 1+2+3, 3, 2, 1, 2+3, 1+2, 1+3 | RE-201 mode switch, head sets only |
+| RE Bass, RE Treble | 0 to 1, default 0.5 | RE-201 tone controls |
+| Drum Heads | 1, 2, 3, 4, 1+2, 2+3, 3+4, 1+3, 2+4, 1+2+3, 2+3+4, All (default 4) | Echorec head switch |
+| Drum Tone | Low, Mid, High (default Mid) | Echorec tone switch |
+| EP Body | 0 to 1, default 1 | EP-3 record trimmer |
+| Delay Sync | Free, Synced | none: Delay Time as a division of the tempo |
+
+The EP-3's input stage is always on the dry path when Delay Type is Tape and Delay Mix is above 0. It fades in with the machine. The part that differs left and right takes the same loss of highs, so the phaser stays stereo (ours: the machine is mono).
+
+### Studio page
+
+| Param | Values (default first) | Machine control |
+|---|---|---|
+| Comp Rel | Auto, Fast, Medium, Slow | EMT 156 AUTO or manual release |
+| Comp Mode | Both, Limiter, Comp | EMT 156 push buttons |
+| Ph Speed | 0 = the Phaser knob sets it; else 0.05 to 4.6 Hz | Phase 90 speed |
+| Ph Type | Script, Block | Phase 90 without or with the feedback resistor |
+| Ph Pair | Locked, Free | Locked: one LFO, a quarter cycle apart. Free: right side 5 % faster (ours) |
+| Tape Spd | 38 cm/s, 76 cm/s | A80 speed |
+| Bus Comp | 0 to 1 | EMT 156 gain, ratio, rotation point and threshold together; 0 is bypass |
+| Tape | 0 to 1 | A80 record level, 0 to +24 dB, playback turned down as much |
 
 ### General page
 
@@ -115,29 +148,6 @@ With the knobs at their defaults, the kit has the balance of a recorded machine 
 | M.Volume | 0 to 1 | 0.85 |
 | Density | 0 to 1 | 1 |
 | Engine | 1969, Old (menu only) | 1969 |
-
-### Echo page
-
-| Param | Values (default first where listed) | Machine control |
-|---|---|---|
-| Motor | Real, Quick | Real: the motor or slider glides. Quick: a new time lands within 30 ms (ours) |
-| RE Heads | 1+2+3, 3, 2, 1, 2+3, 1+2, 1+3 | RE-201 mode switch, head sets only |
-| RE Bass, RE Treble | 0 to 1, default 0.5 | RE-201 tone controls |
-| Drum Heads | 1, 2, 3, 4, 1+2, 2+3, 3+4, 1+3, 2+4, 1+2+3, 2+3+4, All (default 4) | Echorec head switch |
-| Drum Tone | Low, Mid, High (default Mid) | Echorec tone switch |
-| EP Body | 0 to 1, default 1 | EP-3 record trimmer |
-| EP Preamp | Off, On | EP-3 input stage on the dry path |
-
-### Studio page
-
-| Param | Values (default first) | Machine control |
-|---|---|---|
-| Comp Rel | Auto, Fast, Medium, Slow | EMT 156 AUTO or manual release |
-| Comp Mode | Both, Limiter, Comp | EMT 156 push buttons |
-| Ph Speed | 0 = the Phaser knob sets it; else 0.05 to 4.6 Hz | Phase 90 speed |
-| Ph Type | Script, Block | Phase 90 without or with the feedback resistor |
-| Ph Pair | Locked, Free | Locked: one LFO, a quarter cycle apart. Free: right side 5 % faster (ours) |
-| Tape Spd | 38 cm/s, 76 cm/s | A80 speed |
 
 ## 6. Drums
 

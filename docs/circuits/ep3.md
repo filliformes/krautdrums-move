@@ -168,7 +168,7 @@ Tables 8 kB, ring 16 kB.
   At fb = 0 set the 0.018 leak to 0 as well if one single echo is wanted: the machine cannot do that.
 - **Delay Mix** stays the module's crossfade. The real control is no crossfade (1 kHz, dB, dry / echo): at 0, -1.3 / off; 0.05, -0.5 / 13.4; 0.1, -0.1 / 17.0; 0.3, 0.1 / 20.5; 0.5, -0.3 / 21.3; 0.9, -5.9 / 20.6; 1, off / 19.0. The echo is all there by a tenth of the turn.
 - **The knobs cannot reach**: the record trimmer, the dry tone, the volume law, sound-on-sound.
-- **Worth a menu entry**: *Echo Body* (record trimmer): lower settings thin the first echo only. At 200 Hz: -4.7 dB at 0.9, -12 at half, -16 at 0; at 1 kHz only -2 to -3 dB. *EP-3 Preamp*: `DRY` on the dry path, **off by default**, it takes 11 dB at 10 kHz.
+- **Worth a menu entry**: *Echo Body* (record trimmer): lower settings thin the first echo only. At 200 Hz: -4.7 dB at 0.9, -12 at half, -16 at 0; at 1 kHz only -2 to -3 dB. *EP-3 Preamp*: `DRY` on the dry path, **always on** in the module since 2026-12-30 [the author's choice], it takes 11 dB at 10 kHz.
 - The machine is mono. The present cross-feed (ping-pong) is a module choice: keep it, feed `line` of the other channel to `REC_B`.
 
 ## 7. Acceptance numbers for the C code
