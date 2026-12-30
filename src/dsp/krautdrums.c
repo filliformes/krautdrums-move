@@ -383,7 +383,7 @@ typedef struct {
  * Voice helpers
  * ────────────────────────────────────────────────────────────────────────────── */
 
-static float all_decay_times(float knob) { return 1.0f + knob * 15.0f; }     /* 1 to 16 times the factory ring */
+static float all_decay_times(float knob) { return powf(100.0f, knob); }     /* 1 to 100 times the ring of the recorded machine */
 
 static void voice_trigger(kd_inst_t *inst, int i, float velocity) {
     if (i < 0 || i >= NUM_VOICES) return;
