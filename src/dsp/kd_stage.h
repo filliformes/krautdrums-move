@@ -78,7 +78,8 @@ static void kd_stamp(double g[KD_NN][KD_NN], int a, int b, double y) {
     if (a >= 0 && b >= 0) { g[a][b] -= y; g[b][a] -= y; }
 }
 
-/* build the matrices. fs = sample rate. keep = 1: the capacitors keep their voltages (a knob moves while the drum rings).
+/* build the matrices. fs = sample rate. keep = 1: the capacitors keep their voltages; 2: their distance from the rest point, wherever that
+ * has moved (a knob moves while the drum rings: no thump).
  * bias = 1: find the operating point; 2: only capacitors changed, the operating point of the last build still holds (saves most of the time). Returns 0 on failure. */
 static int kd_stage_build(kd_stage_t *s, const kd_net_t *n, double fs, int keep, int bias) {
     double gr[KD_NN][KD_NN], S[KD_NN][KD_NN], js[KD_NN], v[KD_NN]; int N = n->nn;
@@ -137,7 +138,7 @@ static int kd_stage_build(kd_stage_t *s, const kd_net_t *n, double fs, int keep,
         ((float *)s->ci[0])[r] = (float)(-f * KD_PP(ta[r], tb[r], B, E)); ((float *)s->ci[1])[r] = (float)(-f * KD_PP(ta[r], tb[r], B, C));
     }
     for (int k = 0; k < 2; k++) ((float *)s->ci[k])[8] = ((float *)s->ci[k])[9] = 0.0f;      /* the junctions feel themselves through K, in kd_solve */
-    for (int i = 0; i < n->nc; i++) { if (bias == 1) s->cop[i] = KD_V(v, n->c[i].a) - KD_V(v, n->c[i].b); ((float *)s->w)[i] = (float)(keep ? old_w[i] + old[i] - s->cop[i] : 0.0); }
+    for (int i = 0; i < n->nc; i++) { if (bias == 1) s->cop[i] = KD_V(v, n->c[i].a) - KD_V(v, n->c[i].b); ((float *)s->w)[i] = (float)(keep == 2 ? old_w[i] : keep ? old_w[i] + old[i] - s->cop[i] : 0.0); }
     s->K11 = (float)KD_PP(B, E, B, E); s->K12 = (float)KD_PP(B, E, B, C); s->K22 = (float)KD_PP(B, C, B, C); s->kf = s->K11 * s->af - s->K12; s->b0 = (float)(log(n->is) + vbe / KD_VT); s->ir0 = vbc > 0.2 ? (float)(n->is * exp(vbc / KD_VT)) : 0.0f;
     s->Rm = (float)KD_S(n->ma, n->ma);
     if (bias == 1) { s->vout0 = (float)(KD_V(v, n->oa) - KD_V(v, n->ob)); s->vm0 = (float)KD_V(v, n->ma); }

@@ -28,7 +28,7 @@
 #define NUM_RHYTHMS       16
 #define RHYTHM_CYCLE      96    /* common multiple of the 12- and 16-step counts, and of the old engine's patterns */
 #define ECHO_RING         196608     /* tape memory, 4.46 s: a whole note (1/1) at 60 BPM is 4 s */
-#define OUT_1969          0.38f  /* brings the 1969 engine to the loudness of the old one, over the 16 rhythms */
+#define OUT_1969          0.63f  /* brings the 1969 engine to the loudness of the old one, over the 16 rhythms */
 #define NUM_RHYTHM_OPTS   17    /* Off + 16 rhythm patterns */
 #define NUM_RHYTHM_SLOTS  8     /* simultaneous rhythm channels on Rhythms page */
 

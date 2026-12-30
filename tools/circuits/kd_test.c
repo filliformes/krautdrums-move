@@ -37,3 +37,12 @@ void kd_profile(float *r) {
     BEST(r[10], 60, , { for (int i = 0; i < 9; i++) { kd_drums_tune(d, i, 1.0f + 1e-4f * (q_ % 7 + 1), 1.0f); kd_drums_trigger(d, i, 1.0f); } kd_drums_render(d, o, 128); });
     kd_free(d);
 }
+/* growth of a small free ring at the stage's own pitch, dB per second: below 0 it dies. v = one of the 16 voices */
+double kd_growth(int v, double pitch, float times, double secs) { const kd_voice_def_t *q = &KD_VOICES[v]; const kd_tone_def_t *t = &KD_TONES[q->tone]; double size = q->size / pitch, P = 44100 / (t->f0 / size), om = 2 * M_PI / P, a = 0, b = 0, c = 0, e = 0; kd_stage_t s; memset(&s, 0, sizeof s); kd_build_tone(&s, t, 44100, size, times, 0, 1);
+    int w = (int)(6 * P), i0 = (int)(1.5 * P) + 12, n = (int)(secs * 44100), on = (int)(P / 8) + 1; float is = 2e-5f, z = 0;
+    for (int i = 0; i < i0 + n + w; i++) { double y = kd_stage_tick(&s, i < on ? &is : &z), h; if (i >= i0 && i < i0 + w) { h = .5 - .5 * cos(2 * M_PI * (i - i0) / w); a += y * h * cos(om * i); b += y * h * sin(om * i); } if (i >= i0 + n) { h = .5 - .5 * cos(2 * M_PI * (i - i0 - n) / w); c += y * h * cos(om * i); e += y * h * sin(om * i); } }
+    return 10 * log10((c * c + e * e) / (a * a + b * b)) / secs; }
+double kd_tau0(int v) { const kd_voice_def_t *q = &KD_VOICES[v]; return KD_TONES[q->tone].tau0 * q->size; }
+#include "kd_rhythm.h"
+/* one rhythm on the drum board, steps of `step` samples */
+void kd_rhythm(int r, int steps, int step, const float *lv, float *o) { kd_drums_t *d = kd_new(44100); kd_drums_levels(d, lv, 1); int len = kd_rhythm_len(1u << r); for (long n = 0; n < (long)steps * step; n += 16) { if (n % step == 0) { unsigned h = kd_rhythm_step(1u << r, (int)(n / step) % len, 1); for (int i = 0; i < 9; i++) if (h >> i & 1) kd_drums_trigger(d, i, 1.0f); } kd_drums_render(d, o + n, 16); } kd_free(d); }

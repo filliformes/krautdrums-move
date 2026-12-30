@@ -16,7 +16,7 @@ def op():
 def tone(i):          # the circuit in fine steps: at 1/176400 the trapezoidal rule upsets the monostable
     from drummer1_voices_sim import full, TAU, V
     n = int(.25 * FS); o, k = np.zeros(n, np.float32), np.zeros(n, np.float32); L.kd_tone(i, 1.0, 1.0, 1.0, P(o), P(k), n); t = np.arange(n) / FS; name = NAMES[i]
-    trim = dict(bass=.85457, conga=.83350, tom1=.99286, tom2=.96711, claves=.85169, snare=float(os.environ.get("SNT", .84112)))[name]; c, st = full(name, trim); t0 = c.t; T, y = c.run(.12, 1 / 705600, ["o" if V[name]["co"] else "C", "K", "c2"], trap=False); T = T - t0; r = y[:, 0] - y[-400:, 0].mean()
+    from drummer1_voices_sim import TRIM; trim = TRIM[name]; c, st = full(name, trim); t0 = c.t; T, y = c.run(.12, 1 / 705600, ["o" if V[name]["co"] else "C", "K", "c2"], trap=False); T = T - t0; r = y[:, 0] - y[-400:, 0].mean()
     s = T[y[:, 2] < 1.0][-1] if name != "snare" else 2.2e-4
     print("%s: strike node peak  C %.3f  circuit %.3f V" % (name, k.max(), y[:, 1].max())); a = cyc(t, o); b = [q for q in cyc(T - s, r, 40) if q[0] > -.05][:8]
     print("  C       " + " ".join("%5.1f:%.1f(%.3f/%.3f)" % q for q in a)); print("  circuit " + " ".join("%5.1f:%.1f(%.3f/%.3f)" % q for q in b))
@@ -31,7 +31,7 @@ def voices():
         if not p > 0: print('voice', i, 'silent or bad', p); continue
         at = lambda q: (np.where(e > p * 10 ** (-q / 20))[0][-1] + 1) * 220 / FS * 1000; w = o[:8192] * np.hanning(8192); S = np.abs(np.fft.rfft(w)) ** 2; F = np.fft.rfftfreq(8192, 1 / FS); k = S.argmax()
         print("voice %2d peak %.3f  at %.0f ms  -20 dB %.0f ms  -40 dB %.0f ms  -60 dB %.0f ms  strongest %.0f Hz  centroid %.0f Hz  bad %d" % (i, p, e.argmax() * 5, at(20), at(40), at(60), F[k], (F * S).sum() / S.sum(), int(not np.isfinite(o).all())))
-def gate(g, amp=.7):
+def gate(g, amp=.5):
     from drummer1_voices_sim import gate as ref, noise_source
     nm = ["snare_n", "short", "long"][g]; r = np.zeros(6, np.float32)
     for on in (1, 0): L.kd_gate_op(g, on, P(r)); print("%s %s: build %d Ic %.4f mA Vbe %.3f Vbc %.3f E %.2f V" % (nm, "on " if on else "off", *r[:5]))
@@ -53,8 +53,18 @@ def cost():
     print("x86 us, fastest run: retune by drift %.1f, by All Decay (bass) %.1f, trigger %.2f | block: idle %.1f, tone %.1f, long cymbal %.1f, claves %.1f, cow bell %.1f, snare %.1f, all nine %.1f, nine hit and retuned %.1f" % tuple(r))
 def colour():
     n = np.zeros(FS * 4, np.float32); L.kd_noise_only(P(n), len(n)); S = np.abs(np.fft.rfft(n)) ** 2; F = np.fft.rfftfreq(len(n), 1 / FS); d = lambda a, b: S[(F >= a) & (F < b)].mean(); r = d(2400, 4800)
-    print("noise %.3f V rms, crest %.1f; density against 2.4 to 4.8 kHz, dB: 300-600 %.1f (wanted -9 to -16), 600-1200 %.1f (-4 to -10), 1200-2400 %.1f (0 to -4), 9600-18000 %.1f (-7 to +5)" % (n.std(), abs(n).max() / n.std(), *[10 * math.log10(d(a, b) / r) for a, b in ((300, 600), (600, 1200), (1200, 2400), (9600, 18000))]))
+    hp = lambda f: 1 / (1 + (2400 / f) ** 2) / (1 + (2300 / f) ** 2); w = lambda a, b: np.mean([hp(f) for f in np.linspace(a, b, 60)])
+    print("noise %.3f V rms, crest %.1f, kurtosis %.2f (plain noise: 0); density against 2.4 to 4.8 kHz, dB, wanted in brackets:" % (n.std(), abs(n).max() / n.std(), ((n / n.std()) ** 4).mean() - 3), "  ".join("%d-%d %.1f (%.1f)" % (a, b, 10 * math.log10(d(a, b) / r), 10 * math.log10(w(a, b) / w(2400, 4800))) for a, b in ((300, 600), (600, 1200), (1200, 2400), (9600, 18000))))
 def prof():
     from drummer1_voices_sim import tau_of
     import cProfile, pstats; q = cProfile.Profile(); q.enable(); tau_of("conga", .83); tau_of("conga", .95); q.disable(); pstats.Stats(q).sort_stats("tottime").print_stats(6)
-if __name__ == "__main__": a = sys.argv[1:]; {"op": op, "tone": lambda: tone(int(a[1])), "amp": amp, "voices": voices, "bell": bell, "kit": kit, "colour": colour, "cost": cost, "gate": lambda: gate(int(a[1]), float(a[2]) if len(a) > 2 else .7), "prof": prof}[a[0]]()
+def ring():
+    """All Decay: ring of every tuned voice against 1, 3.2, 10, 32, 100 times the machine's; and none may sing, also 60 cents off"""
+    L.kd_growth.argtypes = [C.c_int, C.c_double, C.c_float, C.c_double]; L.kd_growth.restype = C.c_double; L.kd_tau0.argtypes = [C.c_int]; L.kd_tau0.restype = C.c_double; bad = 0
+    for v in (0, 1, 2, 3, 4, 5, 9, 10, 11, 12, 13):
+        t0 = L.kd_tau0(v); r = []
+        for m in (1, 3.2, 10, 32, 100): g = L.kd_growth(v, 1.0, m, min(.5, 1.5 * t0 * m)); r.append(-8.686 / g / t0 / m if g < 0 else float("inf"))
+        w = max(L.kd_growth(v, 2 ** (c / 1200), 100, .8) for c in (-60, 0, 60)); ok = all(.8 < x < 1.25 for x in r) and w < 0; bad += not ok
+        print("voice %2d: ring at 1 %.1f ms; measured / wanted at 1, 3.2, 10, 32, 100 times: %s; worst growth %.1f dB/s %s" % (v, 1e3 * t0, " ".join("%.2f" % x for x in r), w, "ok" if ok else "WRONG"))
+    print("ring: %s" % ("ALL OK" if not bad else "FAULT"))
+if __name__ == "__main__": a = sys.argv[1:]; {"op": op, "tone": lambda: tone(int(a[1])), "amp": amp, "voices": voices, "ring": ring, "bell": bell, "kit": kit, "colour": colour, "cost": cost, "gate": lambda: gate(int(a[1]), float(a[2]) if len(a) > 2 else .5), "prof": prof}[a[0]]()

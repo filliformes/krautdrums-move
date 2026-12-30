@@ -31,7 +31,8 @@ typedef struct {
     double ca, cb, cc, ra1, ra2, rb, rb1, rb2, rc;    /* the three-section network and the bias */
     int    rheo; double cby, re;                /* trim pot as a variable resistor (bass) or bypassed through its wiper */
     double co, ro;                              /* output capacitor, load up to ground */
-    double tau0; float trim[8];                 /* ring time at the trim of the recorded machine, trim position for 1, 2, 4 .. 128 times that */
+    double tau0;                                /* ring time at the trim of the recorded machine */
+    double sing, slope, d1, dn;                 /* trim position where the stage sings by itself, its change with size; distance to it (a share) at 1 and, times n, at n times that ring */
     float  f0, tol;                             /* pitch there; its capacitors against the printed values, from its pitch */
     double load;                                /* what else hangs on the supply, at rest, as a resistor */
     double cx, rbx;                             /* a fourth section (claves only): B to B2, B2 to ground */
@@ -40,12 +41,12 @@ typedef struct {
 enum { KT_BASS, KT_CONGA, KT_TOM1, KT_TOM2, KT_CLAVES, KT_SNARE, KT_COUNT };
 static const kd_tone_def_t KD_TONES[KT_COUNT] = {
     /*            rs     cs       kc       kr     cm       t_on      ca       cb       cc       ra1   ra2    rb    rb1    rb2    rc   rheo cby     re     co       ro     tau0 */
-    /* bass   */ {2.2e3, 250e-6, 68e-9,   22e3,  .10e-6,  3.0e-3,  .22e-6,  .22e-6,  .22e-6,  3.3e3, 470.,  5.6e3, 100e3, 6.8e3, 3.3e3, 1, 0,      0,     .22e-6,  45e3, 0.0113, {0.65657f, 0.77422f, 0.83036f, 0.85796f, 0.87167f, 0.87852f, 0.88194f, 0.88364f}, 64.7f, 1.070f, 6568., 0, 0},
-    /* conga  */ {5.6e3, 250e-6, .22e-6,  0,     .10e-6,  3.2e-3,  .15e-6,  .068e-6, .10e-6,  3.3e3, 2.2e3, 5.6e3, 120e3, 15e3,  3.3e3, 0, 100e-6, 0,     .22e-6,  145e3, 0.0216, {0.77551f, 0.81542f, 0.83488f, 0.84448f, 0.84925f, 0.85162f, 0.85281f, 0.85340f}, 94.9f, 1.076f, 6568., 0, 0},
-    /* tom 1  */ {5.6e3, 250e-6, .010e-6, 82e3,  .010e-6, 3.0e-3,  .068e-6, .047e-6, .10e-6,  330.,  2.2e3, 5.6e3, 120e3, 15e3,  1e3,   0, 100e-6, 0,     .033e-6, 145e3, 0.0080, {0.95989f, 0.97807f, 0.98688f, 0.99123f, 0.99338f, 0.99446f, 0.99499f, 0.99526f}, 208.7f, 1.209f, 6568., 0, 0},
-    /* tom 2  */ {5.6e3, 250e-6, 8.2e-9,  68e3,  .010e-6, 3.0e-3,  .10e-6,  .047e-6, .027e-6, 330.,  2.2e3, 6.8e3, 120e3, 15e3,  1e3,   0, 100e-6, 0,     .22e-6,  145e3, 0.0093, {0.93490f, 0.95343f, 0.96249f, 0.96697f, 0.96920f, 0.97031f, 0.97087f, 0.97114f}, 278.5f, 1.094f, 6568., 0, 0},
-    /* claves */ {3.9e3, 500e-6, .010e-6, 4.7e3, .010e-6, 2.9e-3,  .010e-6, 6.8e-9,  .010e-6, 1e3,   2.2e3, 4.7e3, 56e3,  22e3,  3.9e3, 0, 10e-6,  3.9e3, 0,       120e3, 0.0018, {0.81865f, 0.83885f, 0.84881f, 0.85376f, 0.85622f, 0.85745f, 0.85807f, 0.85837f}, 2141.0f, 1.103f, 4250., .010e-6, 4.7e3},
-    /* snare  */ {680.,  250e-6, .010e-6, 0,     0,       2.8e-3,  .033e-6, .015e-6, .022e-6, 3.3e3, 6.8e3, 6.8e3, 120e3, 15e3,  3.3e3, 0, 100e-6, 0,     .033e-6, 72e3, 0.0113, {0.80902f, 0.83292f, 0.84476f, 0.85066f, 0.85360f, 0.85507f, 0.85580f, 0.85617f}, 289.0f, 1.147f, 2189., 0, 0},
+    /* bass   */ {2.2e3, 250e-6, 68e-9,   22e3,  .10e-6,  3.0e-3,  .22e-6,  .22e-6,  .22e-6,  3.3e3, 470.,  5.6e3, 100e3, 6.8e3, 3.3e3, 1, 0,      0,     .22e-6,  45e3, 0.0113, 0.88373, 0.0020, 0.25840, 0.24580, 64.7f, 1.070f, 6568., 0, 0},
+    /* conga  */ {5.6e3, 250e-6, .22e-6,  0,     .10e-6,  3.2e-3,  .15e-6,  .068e-6, .10e-6,  3.3e3, 2.2e3, 5.6e3, 120e3, 15e3,  3.3e3, 0, 100e-6, 0,     .22e-6,  145e3, 0.0216, 0.85269, -0.0350, 0.09190, 0.08850, 94.9f, 1.076f, 6568., 0, 0},
+    /* tom 1  */ {5.6e3, 250e-6, .010e-6, 82e3,  .010e-6, 3.0e-3,  .068e-6, .047e-6, .10e-6,  330.,  2.2e3, 5.6e3, 120e3, 15e3,  1e3,   0, 100e-6, 0,     .033e-6, 145e3, 0.0080, 0.99438, -0.0134, 0.03580, 0.03470, 208.7f, 1.209f, 6568., 0, 0},
+    /* tom 2  */ {5.6e3, 250e-6, 8.2e-9,  68e3,  .010e-6, 3.0e-3,  .10e-6,  .047e-6, .027e-6, 330.,  2.2e3, 6.8e3, 120e3, 15e3,  1e3,   0, 100e-6, 0,     .22e-6,  145e3, 0.0093, 0.97155, -0.0130, 0.03759, 0.03558, 278.5f, 1.094f, 6568., 0, 0},
+    /* claves */ {3.9e3, 500e-6, .010e-6, 4.7e3, .010e-6, 2.9e-3,  .010e-6, 6.8e-9,  .010e-6, 1e3,   2.2e3, 4.7e3, 56e3,  22e3,  3.9e3, 0, 10e-6,  3.9e3, 0,       120e3, 0.0018, 0.85541, -0.0143, 0.04661, 0.04467, 2141.0f, 1.103f, 4250., .010e-6, 4.7e3},
+    /* snare  */ {680.,  250e-6, .010e-6, 0,     0,       2.8e-3,  .033e-6, .015e-6, .022e-6, 3.3e3, 6.8e3, 6.8e3, 120e3, 15e3,  3.3e3, 0, 100e-6, 0,     .033e-6, 72e3, 0.0113, 0.85518, -0.0130, 0.05548, 0.05530, 289.0f, 1.147f, 2189., 0, 0},
 };
 static const double KD_POT = 470.0, KD_TON = 0.25;       /* trim pot; a germanium junction at the strike currents */
 
@@ -103,16 +104,16 @@ static void kd_c(kd_net_t *n, int a, int b, double v) { kd_el_t *e = &n->c[n->nc
 static void kd_u(kd_net_t *n, int a, double v)        { kd_el_t *e = &n->u[n->nu++]; e->a = (int8_t)a; e->b = KD_GND; e->v = v; }
 static void kd_bc108(kd_net_t *n, int c, int b, int e, double bf) { n->qc = (int8_t)c; n->qb = (int8_t)b; n->qe = (int8_t)e; n->is = 2e-14; n->bf = bf; n->br = 4.0; }
 
-static float kd_trim_for(const kd_tone_def_t *d, float times) {            /* trim position that rings `times` as long as on the recorded machine */
-    float l = log2f(times < 1.0f ? 1.0f : times > 128.0f ? 128.0f : times); int i = (int)l; if (i > 6) i = 6;
-    /* the distance to the oscillation point halves when the ring doubles: interpolate that distance on a log scale */
-    float lim = 2.0f * d->trim[7] - d->trim[6], p = lim - d->trim[i], q = lim - d->trim[i + 1];
-    return lim - p * powf(q / p, l - i);
+/* trim position that rings `times` as long as on the recorded machine. The ring doubles when the distance to the singing point halves; that point moves a
+ * little with the size of the capacitors, because the coupling and bypass capacitors stay the same. Checked in tools/circuits/drummer1_check.py ring */
+static double kd_trim_for(const kd_tone_def_t *d, double size, double times) {
+    times = times < 1.0 ? 1.0 : times > 128.0 ? 128.0 : times;
+    return (d->sing + d->slope * (size - 1.0)) * (1.0 - 1.0 / (times / d->dn + 1.0 / d->d1 - 1.0 / d->dn));
 }
 
 static int kd_build_tone(kd_stage_t *st, const kd_tone_def_t *d, double fs, double size, float times, int keep, int bias) {
     enum { RAIL, C, A, K, B, b, e, w, g, o, B2 }; kd_net_t n; memset(&n, 0, sizeof n); n.vcc = 24.0; n.nn = d->cx > 0 ? 11 : 10;
-    double x = kd_trim_for(d, times), wd = M_PI * d->f0 / size / fs, s = size * d->tol * wd / tan(wd);          /* s: also undoes the 5 cent pitch error of the trapezoidal rule */
+    double x = kd_trim_for(d, size, times), wd = M_PI * d->f0 / size / fs, s = size * d->tol * wd / tan(wd);          /* s: also undoes the 5 cent pitch error of the trapezoidal rule */
     kd_r(&n, KD_SUP, RAIL, d->rs); kd_r(&n, RAIL, KD_GND, d->load);                                   /* 6568 = 8.2k and 33k of the resting monostable; the snare shares with two more, the claves with their second transistor */
     kd_r(&n, A, K, d->ra1); kd_r(&n, K, KD_GND, d->ra2); kd_r(&n, B, KD_GND, d->rb); kd_r(&n, RAIL, b, d->rb1); kd_r(&n, b, KD_GND, d->rb2); kd_r(&n, RAIL, C, d->rc);
     kd_c(&n, C, A, d->ca * s); kd_c(&n, A, B, d->cb * s); kd_c(&n, d->cx > 0 ? B2 : B, b, d->cc * s); kd_c(&n, RAIL, KD_GND, d->cs);
@@ -204,7 +205,11 @@ static void kd_drums_tune(kd_drums_t *d, int i, float pitch, float times) {
     const kd_voice_def_t *q = &KD_VOICES[i]; kd_dvoice_t *v = &d->v[i]; float size = q->size / pitch;
     if (fabsf(size - v->size_now) < 2e-5f * size && fabsf(times - v->decay_now) < 2e-3f * times) return;
     /* the trim pot moves the bias only in the bass drum, where it is not bypassed; drift never does */
-    if (q->tone >= 0) kd_build_tone(&v->st, &KD_TONES[q->tone], d->fs, size, times, 1, KD_TONES[q->tone].rheo && times != v->decay_now ? 1 : 2);
+    if (q->tone >= 0) {
+        /* near its singing point a full hit keeps the snare's tone going for ever, in the circuit too (docs, recordings): it stops at 4 times its ring. Its noise goes on */
+        float ring = q->tone == KT_SNARE ? times / (1.0f + (times - 1.0f) * (1.0f / 4.0f)) : times; int moved = KD_TONES[q->tone].rheo && times != v->decay_now;
+        kd_build_tone(&v->st, &KD_TONES[q->tone], d->fs, size, ring, 2, moved ? 1 : 2);                                /* the new rest point is taken at once: no thump */
+    }
     if (q->gate >= 0 && times != v->decay_now) kd_build_gate(&v->g_off, &KD_GATES[q->gate], d->fs, q->gsize * powf(times, 0.44f), 0, 1);
     if (q->bell && size != v->size_now) { kd_stage_t s = v->osc; kd_build_bell_osc(&v->osc, d->fs, size); for (int k = 0; k < s.nc; k++) KD_W(v->osc, k) = KD_W(s, k); v->osc.be = s.be; v->osc.bc = s.bc; }
     v->size_now = size; v->decay_now = times;

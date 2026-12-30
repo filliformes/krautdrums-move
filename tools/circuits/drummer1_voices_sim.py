@@ -25,6 +25,11 @@ V = {
  "snare":  dict(load=2189., rs=680., cs=250e-6, mono=.22e-6, kc=.010e-6, kr=0., ca=.033e-6, cb=.015e-6, cc=.022e-6, ra1=3.3e3, ra2=6.8e3, rb=6.8e3, rb1=120e3, rb2=15e3, rc=3.3e3, trim="bypass", cby=100e-6, co=.033e-6, ro=27e3),
 }
 POT = 470.0
+# the values above are the drawing's. The recorded machine (docs/circuits/drummer1-recordings.md): its network capacitors against the printed ones, from the pitch, and its trim positions, from the ring
+TOL = dict(bass=1.070, conga=1.076, tom1=1.209, tom2=1.094, claves=1.103, snare=1.147); TRIM = dict(bass=.65535, conga=.77433, tom1=.95878, tom2=.93503, claves=.81554, snare=.80773)
+for _n, _p in V.items():
+    for _k in ("ca", "cb", "cc", "cx"):
+        if _k in _p: _p[_k] *= TOL[_n]
 
 def tone(c, p, x, pre=""):
     """the one-transistor phase-shift stage; x = trim position 0..1 (0 = most emitter resistance in the signal path)"""
@@ -76,7 +81,7 @@ def cmd_poles():
             if w is None: print("  trim %.2f  no ringing  (rail %.1f, C %.1f, e %.2f V)" % (x, r[0], r[1], r[3])); continue
             print("  trim %.2f  %7.1f Hz  Q %6.2f  tau %7.1f ms   rail %.1f  C %.1f  e %.2f V" % (x, w.imag / 2 / math.pi, abs(w) / (-2 * w.real), -1000 / w.real, r[0], r[1], r[3]))
 
-TAU = dict(bass=75., conga=75., tom1=85., tom2=70., claves=9., snare=30.)       # factory trim: a CHOICE by ear, the drawing only gives the pot
+TAU = dict(bass=11.3, conga=21.6, tom1=8.0, tom2=9.3, claves=1.8, snare=11.3)     # ms, the recorded machine; the drawing only gives the pot
 
 def tau_of(name, x):
     p = V[name]; c = Circuit(); c.v("vcc", 24.0); c.r("vcc", "rail", p["rs"]); c.c("rail", "0", p["cs"]); c.r("rail", "0", p.get("load", 6568.0))        # everything else that hangs on this supply, at rest
@@ -110,15 +115,16 @@ def full(name, x, level=15.0, retrig=None):
     tone(c, p, x); settle(c, ["C"]); st["on"] = True; st["t0"] = c.t; return c, st
 
 # --- noise voices: monostable C, charge path (r1 + diode across r2), reservoir, input network, output network
+# drawn: mono .22, 1, 2.5 uF, ce 5, 10, 25 uF, no leak. mono, ce, bf and leak are those that give the fades of the recorded machine
 G = {
- "snare_n": dict(rs=680., mono=.22e-6, r1=470., r2=10e3, ce=5e-6, rin=3.8e3, cin=.033e-6, cbe=None, rbu=100e3, rbd=33e3, rc=8.2e3, c1=1e-9, trig=(.047e-6, 6.8e3, False)),
- "short":   dict(rs=680., mono=1e-6, r1=1e3, r2=180., ce=10e-6, rin=82e3, cin=1e-9, cbe=1e-9, rbu=330e3, rbd=33e3, rc=8.2e3, c1=1e-9, c2=33e-12, trig=(.22e-6, 33e3, True)),
- "long":    dict(rs=680., mono=2.5e-6, r1=470., r2=82e3, ce=25e-6, rin=82e3, cin=1e-9, cbe=1e-9, rbu=330e3, rbd=33e3, rc=8.2e3, c1=1e-9, c2=33e-12, trig=(.022e-6, 33e3, True)),
+ "snare_n": dict(rs=680., mono=.69e-6, r1=470., r2=10e3, ce=5.2e-6, bf=290., leak=None, rin=3.8e3, cin=.033e-6, cbe=None, rbu=100e3, rbd=33e3, rc=8.2e3, c1=1e-9, trig=(.047e-6, 6.8e3, False)),
+ "short":   dict(rs=680., mono=.2e-6, r1=1e3, r2=180., ce=10e-6, bf=107., leak=25e3, rin=82e3, cin=1e-9, cbe=1e-9, rbu=330e3, rbd=33e3, rc=8.2e3, c1=1e-9, c2=33e-12, trig=(.22e-6, 33e3, True)),
+ "long":    dict(rs=680., mono=.805e-6, r1=470., r2=82e3, ce=30e-6, bf=114., leak=None, rin=82e3, cin=1e-9, cbe=1e-9, rbu=330e3, rbd=33e3, rc=8.2e3, c1=1e-9, c2=33e-12, trig=(.022e-6, 33e3, True)),
 }
 
 def noise_source(rms, seconds, h, seed=1):
-    """noise at the 10k trimmer: white, clipped by the first amplifier, two 2.4 kHz high-passes (3.9 nF into 12k + 4.7k; 3.9 nF into 4.7k + 13k)"""
-    n = np.random.default_rng(seed).standard_normal(int(seconds * 44100) + 8); n = np.clip(n, -1.2, 1.2)          # made at 44.1 kHz, so that every step size hears the same noise
+    """noise at the 10k trimmer: white, two 2.4 kHz high-passes (3.9 nF into 12k + 4.7k; 3.9 nF into 4.7k + 13k)"""
+    n = np.random.default_rng(seed).standard_normal(int(seconds * 44100) + 8)          # made at 44.1 kHz, so that every step size hears the same noise
     k = np.arange(int(seconds / h) + 8) * h * 44100; n = np.interp(k, np.arange(len(n)), n)
     for fc in (2.4e3, 2.3e3):
         a = math.exp(-2 * math.pi * fc * h); o = np.empty_like(n); z = y = 0.0
@@ -139,7 +145,8 @@ def gate(name, rms=0.7, secs=0.5, h=1 / 352800, level=15.0, seed=1):        # ba
     c.r("c2", "m", g["r1"]); c.r("m", "E", g["r2"]); c.d("E", "m", **GE); c.c("E", "0", g["ce"])
     c.r("nz", "n1", g["rin"]); c.c("n1", "B", g["cin"]); c.r("rail", "B", g["rbu"]); c.r("B", "E", g["rbd"])
     if g["cbe"]: c.c("B", "E", g["cbe"])
-    c.q("C", "B", "E", **(BC if name == "snare_n" else TJ)); c.r("rail", "C", g["rc"])
+    if g["leak"]: c.r("E", "0", g["leak"])
+    c.q("C", "B", "E", **dict(BC if name == "snare_n" else TJ, bf=g["bf"])); c.r("rail", "C", g["rc"])
     if name == "snare_n": c.c("C", "o", g["c1"]); c.r("o", "0", 47e3 + 27e3)
     else: c.c("C", "p", g["c1"]); c.r("p", "0", 47e3); c.c("p", "o", g["c2"]); c.r("o", "0", 50e3)
     settle(c, ["C"]); st["on"] = True; st["t0"] = c.t
