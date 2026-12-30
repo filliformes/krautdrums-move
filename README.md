@@ -15,9 +15,9 @@ The **Engine** entry on the General menu picks the instrument.
 | Engine | What it is |
 |---|---|
 | `1969` (default) | Modelled from the schematics and documents of the machines |
-| `Old` | The whole previous instrument, bit-identical |
+| `Old` | The previous instrument (0.1.1), with its faults repaired |
 
-A set saved before the switch existed opens on `Old`, so it keeps its sound. The two engines share the pads and the controls. The Echo and Studio pages act on `1969` only.
+A set saved before 0.2.0 opens on `Old`, so it keeps its sound, apart from the repairs listed in the [0.2.0 notes](https://github.com/filliformes/krautdrums-move/releases/tag/v0.2.0). The two engines share the pads and the controls. The Echo and Studio pages act on `1969` only.
 
 Unless it says otherwise, this page describes `1969`.
 

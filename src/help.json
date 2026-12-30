@@ -1,0 +1,172 @@
+{
+  "title": "KrautDrums",
+  "children": [
+    {
+      "title": "About",
+      "lines": [
+        "A 16-voice drum",
+        "machine: the Elka",
+        "Drummer One of 1969,",
+        "modelled from its",
+        "drawing and set from",
+        "a recorded machine.",
+        "",
+        "Behind it: V72, A80,",
+        "Synthi filter, Phase",
+        "90, EMT 156, three",
+        "echoes, three",
+        "reverbs."
+      ]
+    },
+    {
+      "title": "Engine",
+      "lines": [
+        "General menu:",
+        "1969 = the circuits",
+        "Old = KrautDrums as",
+        "  it was before 0.2",
+        "",
+        "Sets saved before",
+        "0.2 open on Old."
+      ]
+    },
+    {
+      "title": "Pads",
+      "lines": [
+        "Left 16: drums, with",
+        "  velocity",
+        "Right 16: rhythms,",
+        "  on and off. Up to",
+        "  8 play together."
+      ]
+    },
+    {
+      "title": "1 Kraut",
+      "lines": [
+        "Drum levels:",
+        "K1 Bass",
+        "K2 Conga",
+        "K3 Tom 1",
+        "K4 Tom 2",
+        "K5 Claves",
+        "K6 Snare",
+        "K7 Cow Bell",
+        "K8 Cymbals",
+        "Claves and Cow Bell",
+        "are quiet, as in the",
+        "machine. Turn up for",
+        "much more."
+      ]
+    },
+    {
+      "title": "2 Rhythms",
+      "lines": [
+        "K1-K8: one rhythm in",
+        "each, or Off.",
+        "Waltz has 12 steps:",
+        "  with it, all do.",
+        "Slow Rock is 12/8 in",
+        "  a 4/4 bar."
+      ]
+    },
+    {
+      "title": "3 FX",
+      "lines": [
+        "K1 Delay Mix",
+        "K2 Delay Time",
+        "K3 Delay Fdbk",
+        "K4 Delay Type:",
+        "  Tape = EP-3",
+        "  Magnetic = Echorec",
+        "  Space = RE-201",
+        "K5 Reverb Mix",
+        "K6 Reverb Dcy",
+        "K7 Reverb Tone",
+        "K8 Reverb Mode:",
+        "  Plate = EMT 140",
+        "  Spring = BX 20",
+        "  Chamber"
+      ]
+    },
+    {
+      "title": "4 Attitude",
+      "lines": [
+        "K1 Drive: V72",
+        "K2 HPF 30-500 Hz",
+        "K3 Body: 80 Hz",
+        "K4 Air: 6 kHz",
+        "K5 Cutoff: Synthi",
+        "K6 Reso. The bass",
+        "  stays. Sings near",
+        "  the top.",
+        "K7 Phaser: Phase 90",
+        "K8 All Decay:",
+        "  0 = real machine",
+        "  1 = 100x longer"
+      ]
+    },
+    {
+      "title": "5 Echo",
+      "lines": [
+        "K1 Motor: Real",
+        "  glides, Quick",
+        "  lands fast",
+        "K2 RE Heads",
+        "K3 RE Bass",
+        "K4 RE Treble",
+        "K5 Drum Heads",
+        "K6 Drum Tone",
+        "K7 EP Body",
+        "K8 Delay Sync:",
+        "  time in beats"
+      ]
+    },
+    {
+      "title": "6 Studio",
+      "lines": [
+        "K1 Comp Rel",
+        "K2 Comp Mode",
+        "K3 Ph Speed: at 0",
+        "  the Phaser knob",
+        "  sets it",
+        "K4 Ph Type",
+        "K5 Ph Pair",
+        "K6 Tape Spd",
+        "K7 Bus Comp: EMT 156",
+        "K8 Tape: A80 level"
+      ]
+    },
+    {
+      "title": "7 General",
+      "lines": [
+        "K1 Tempo",
+        "K2 Tempo Mode",
+        "K3 Drift: pitch moves",
+        "  at every hit",
+        "K4 Limiter",
+        "K5 M.Volume",
+        "K6 Density: chance",
+        "  that a hit plays",
+        "Menu: Engine"
+      ]
+    },
+    {
+      "title": "Tips",
+      "lines": [
+        "Short and dry at",
+        "All Decay 0. Try 0.3",
+        "to 0.5 for longer",
+        "drums, 0.8 for",
+        "drones.",
+        "",
+        "Delay Type Tape",
+        "darkens the dry",
+        "sound too, as the",
+        "real Echoplex does.",
+        "",
+        "Delay Fdbk at the",
+        "top runs away."
+      ]
+    }
+  ]
+}

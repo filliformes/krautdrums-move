@@ -19,6 +19,7 @@ ssh "ableton@${MOVE_HOST}" "mkdir -p ${DEST}"
 scp \
   "dist/${MODULE_ID}/dsp.so" \
   "dist/${MODULE_ID}/module.json" \
+  "dist/${MODULE_ID}/help.json" \
   "ableton@${MOVE_HOST}:${DEST}/"
 
 # Ensure executable bit on .so (dlopen fails silently without it)

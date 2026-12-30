@@ -1,7 +1,7 @@
 {
   "id": "krautdrums",
   "name": "KrautDrums",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "api_version": 2,
   "description": "16-voice tonal drum machine modeled on the 1969 Elka Drummer One.",
   "author": "Filliformes",

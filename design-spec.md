@@ -25,7 +25,7 @@ Details, sources and acceptance numbers are in `docs/circuits/`. This page does 
 
 The menu entry `Engine` (General page, menu only) picks `1969` (default) or `Old`.
 
-- `Old` is the whole previous instrument (`kd_classic.c`), bit-identical.
+- `Old` is the whole previous instrument (`kd_classic.c`): version 0.1.1 with 13 repairs. `engine_check.py` holds it to that build, sample by sample.
 - A saved state with no engine field opens on `Old`.
 - A switch takes two blocks: one engine fades out, the other fades in on the same rhythm step.
 - Clock and rhythm pads go to both engines. Drum pads go to the one that plays.
